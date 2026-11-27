@@ -14,6 +14,8 @@ IMAGE_FETCHERS = 2
 DOWNLOAD_RATE_MBPS = 25
 TOP_SIZE = 20
 MOM = ["MOM_HOST=rabbitmq", "MOM_PORT=5672"]
+# UDP port where every pipeline node answers the watchdogs' PINGs
+HEALTH_PORT = 9000
 USER_AGENT = "SistemasDistribuidos-Grupo29/1.0 (https://github.com/Na4chO/tp-escalabilidad)"
 
 
@@ -34,7 +36,7 @@ def service(name, node, environment, extra=""):
 
 def replicas(node, amount, environment):
     """environment(i) returns the variables of instance i."""
-    return [service(f"{node}_{i}", node, environment(i)) for i in range(amount)]
+    return [service(f"{node}_{i}", node, [*environment(i), f"HEALTH_PORT={HEALTH_PORT}"]) for i in range(amount)]
 
 
 def generate(args):

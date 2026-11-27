@@ -10,6 +10,7 @@ import (
 
 	"github.com/Na4chO/tp-escalabilidad/article_processing_system/abstract_word_counter/counter"
 	"github.com/Na4chO/tp-escalabilidad/common"
+	"github.com/Na4chO/tp-escalabilidad/common/health"
 	"github.com/Na4chO/tp-escalabilidad/common/middleware"
 )
 
@@ -33,6 +34,13 @@ func loadConfig() (string, middleware.ConnSettings, error) {
 }
 
 func run() int {
+	stopHealth, err := health.StartResponderFromEnv()
+	if err != nil {
+		slog.Error("While starting health responder", "err", err)
+		return 1
+	}
+	defer stopHealth()
+
 	instanceID, connSettings, err := loadConfig()
 	if err != nil {
 		slog.Error("While loading config", "err", err)
