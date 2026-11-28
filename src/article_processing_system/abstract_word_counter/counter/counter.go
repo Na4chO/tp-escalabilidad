@@ -200,7 +200,7 @@ func (c *Counter) sendResults(clientID clientid.ID, average float64) error {
 			return err
 		}
 		passed++
-		c.synchronizer.Sent(clientID)
+		c.synchronizer.Sent(clientID, 1)
 		return nil
 	})
 	if err != nil {

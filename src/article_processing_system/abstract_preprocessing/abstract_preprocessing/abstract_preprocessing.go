@@ -229,7 +229,7 @@ func (p *AbstractPreprocessing) sendAbstractWords(clientID clientid.ID, inLangua
 		if err := p.words.Add(clientID, key, inner.AbstractWords{Words: partitionWords, InLanguage: inLanguage}); err != nil {
 			return fmt.Errorf("sending abstract words to %s: %w", key, err)
 		}
-		p.wordsSync.Sent(clientID)
+		p.wordsSync.Sent(clientID, 1)
 	}
 	return nil
 }
@@ -250,14 +250,14 @@ func (p *AbstractPreprocessing) handleWordCount(clientID clientid.ID, abstract i
 		if err := p.until2020Counts.Add(clientID, p.until2020Key(clientID), wordCount); err != nil {
 			return fmt.Errorf("sending word count to abstracts until 2020: %w", err)
 		}
-		p.until2020Sync.Sent(clientID)
+		p.until2020Sync.Sent(clientID, 1)
 		return nil
 	}
 
 	if err := p.from2021.SendData(clientID, wordCount); err != nil {
 		return fmt.Errorf("sending word count to abstracts from 2021: %w", err)
 	}
-	p.from2021Sync.Sent(clientID)
+	p.from2021Sync.Sent(clientID, 1)
 	return nil
 }
 

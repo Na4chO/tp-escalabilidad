@@ -200,7 +200,7 @@ func (mf *MetadataFilter) filterMetadata(clientID clientid.ID, metadata inner.Me
 		if err := mf.resultQueue.SendData(clientID, result); err != nil {
 			return err
 		}
-		mf.resultsSync.Sent(clientID)
+		mf.resultsSync.Sent(clientID, 1)
 	}
 	if hasBiographySection(metadata.Sections) {
 		candidate := inner.ImageCandidateMetadata{
@@ -211,7 +211,7 @@ func (mf *MetadataFilter) filterMetadata(clientID clientid.ID, metadata inner.Me
 		if err := mf.imageCandidates.Add(clientID, imageKey(mf.imagePartition(metadata.ImageUrl)), candidate); err != nil {
 			return err
 		}
-		mf.imageSync.Sent(clientID)
+		mf.imageSync.Sent(clientID, 1)
 	}
 	return nil
 }

@@ -184,7 +184,7 @@ func (fc *FrequencyCollector) handleAbstractWords(packet external.Packet[inner.A
 			err = errors.Join(err, sendErr)
 			continue
 		}
-		fc.resultsSync.Sent(packet.ClientID)
+		fc.resultsSync.Sent(packet.ClientID, 1)
 	}
 	return err
 }

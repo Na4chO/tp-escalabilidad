@@ -91,11 +91,12 @@ func (s *Synchronizer) EndOfData(clientID clientid.ID, total uint32) error {
 	return s.sendCount(clientID)
 }
 
-func (s *Synchronizer) Sent(clientID clientid.ID) {
+// Sent adds count items published downstream for the client
+func (s *Synchronizer) Sent(clientID clientid.ID, count uint32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.sent[clientID]++
+	s.sent[clientID] += count
 }
 
 func (s *Synchronizer) Finished(clientID clientid.ID) error {

@@ -168,7 +168,7 @@ func (f *ImageFetcher) sendResult(clientID clientid.ID, metadata inner.ImageCand
 	}); err != nil {
 		return err
 	}
-	f.synchronizer.Sent(clientID)
+	f.synchronizer.Sent(clientID, 1)
 	return nil
 }
 
