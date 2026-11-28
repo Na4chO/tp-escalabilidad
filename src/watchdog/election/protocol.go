@@ -26,7 +26,7 @@ func (m Message) Encode() []byte {
 	buf := make([]byte, MsgSize)
 	buf[0] = byte(m.Type)
 	buf[1] = m.From
-	binary.BigEndian.PutUint32(buf[2:6], m.Epoch)
+	binary.BigEndian.PutUint32(buf[2:6], m.Round)
 	return buf
 }
 

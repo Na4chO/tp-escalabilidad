@@ -4,7 +4,7 @@
       [--frequency-collector N] [--top-aggregator N] [--average-calculator N] [--word-counter N]
       [--batch-size N] [--output FILE]
 
-The server, rabbitmq and the 2 image fetchers are fixed.
+The server, rabbitmq, the 2 image fetchers and the watchdog are fixed.
 """
 
 import argparse
@@ -39,10 +39,37 @@ def replicas(node, amount, environment):
     return [service(f"{node}_{i}", node, [*environment(i), f"HEALTH_PORT={HEALTH_PORT}"]) for i in range(amount)]
 
 
+def container_names(services):
+    return [s.split(":", 1)[0].strip() for s in services]
+
+
+def watchdog(nodes):
+    """Polls the pipeline nodes over UDP and revives them with `docker start` through the host socket.
+    It depends on every node so that `docker compose stop` stops it first and it doesn't revive them."""
+    lines = [
+        "  watchdog_0:",
+        "    build:",
+        "      context: ./src",
+        "      dockerfile: watchdog/Dockerfile",
+        "    container_name: watchdog_0",
+        "    volumes:",
+        "      - /var/run/docker.sock:/var/run/docker.sock",
+        "    depends_on:",
+        "      rabbitmq:",
+        "        condition: service_healthy",
+    ] + [line for name in nodes for line in (f"      {name}:", "        condition: service_started")] + [
+        "    environment:",
+        "      - WATCHDOG_ID=0",
+        f"      - HEALTH_PORT={HEALTH_PORT}",
+        f"      - NODES={','.join(nodes)}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def generate(args):
     # Every node gets the broker and the max items per message
     node = [*MOM, f"BATCH_SIZE={args.batch_size}"]
-    services = [
+    server = [
         service("server", "server",
                 ["SERVER_HOST=0.0.0.0", "SERVER_PORT=5678", *node, "SERVER_ID=1"],
                 extra='\n    ports:\n      - "5678:5678"'
@@ -51,6 +78,8 @@ def generate(args):
                       '\n      interval: 2s'
                       '\n      timeout: 2s'
                       '\n      retries: 30'),
+    ]
+    pipeline = [
         *replicas("metadata_filter", args.metadata_filter,
                   lambda i: [*node, f"INSTANCE_ID={i}", f"IMAGE_FETCHER_COUNT={IMAGE_FETCHERS}"]),
         *replicas("image_fetcher", IMAGE_FETCHERS,
@@ -66,8 +95,8 @@ def generate(args):
         *replicas("average_calculator", args.average_calculator,
                   lambda i: [*node, f"ID={i}"]),
         *replicas("abstract_word_counter", args.word_counter, lambda i: [*node, f"INSTANCE_ID={i}"]),
-        RABBITMQ,
     ]
+    services = [*server, *pipeline, watchdog(container_names(pipeline)), RABBITMQ]
     return "services:\n" + "\n".join(services)
 
 

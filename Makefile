@@ -11,6 +11,7 @@ build:
 	cd src && go build -o bin/top_aggregator ./article_processing_system/top_aggregator
 	cd src && go build -o bin/average_calculator ./article_processing_system/average_calculator
 	cd src && go build -o bin/abstract_word_counter ./article_processing_system/abstract_word_counter
+	cd src && go build -o bin/watchdog ./watchdog
 .PHONY: build
 
 check:
