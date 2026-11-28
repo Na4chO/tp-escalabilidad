@@ -57,7 +57,7 @@ func NewSynchronizer(instanceID string, exchangeName string, connSettings middle
 }
 
 func (s *Synchronizer) StartConsuming() error {
-	return s.exchange.StartConsuming(s.handleSync)
+	return common.ConsumePackets(s.exchange, s.handleSync)
 }
 
 func (s *Synchronizer) StopConsuming() error {
@@ -109,14 +109,7 @@ func (s *Synchronizer) Finished(clientID clientid.ID) error {
 	return err
 }
 
-func (s *Synchronizer) handleSync(msg middleware.Message, ack func(), nack func()) {
-	packet, err := external.DecodePacket[inner.PeerCount]([]byte(msg.Body))
-	if err != nil {
-		slog.Error("Discarding sync message", "err", err)
-		nack()
-		return
-	}
-
+func (s *Synchronizer) handleSync(packet external.Packet[inner.PeerCount], ack func(), nack func()) {
 	s.mu.Lock()
 	if packet.Payload.Finished {
 		s.handleFinished(packet.ClientID, packet.Payload)
