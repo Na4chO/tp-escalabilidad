@@ -43,7 +43,7 @@ func NewCalculator(cfg *config.Config) (*Calculator, error) {
 }
 
 func (c *Calculator) Run() error {
-	return c.input.StartConsuming(c.handleMessage)
+	return common.ConsumePackets(c.input, c.handlePacket)
 }
 
 func (c *Calculator) Stop() error {
@@ -55,14 +55,8 @@ func (c *Calculator) Close() {
 	c.averages.Close()
 }
 
-func (c *Calculator) handleMessage(msg middleware.Message, ack func(), nack func()) {
-	packet, err := external.DecodePacket[inner.AbstractWordCount]([]byte(msg.Body))
-	if err != nil {
-		slog.Error("Discarding message", "err", err)
-		nack()
-		return
-	}
-
+func (c *Calculator) handlePacket(packet external.Packet[inner.AbstractWordCount], ack func(), nack func()) {
+	var err error
 	if packet.IsEof {
 		err = c.handleEof(packet.ClientID, packet.Total)
 	} else {
