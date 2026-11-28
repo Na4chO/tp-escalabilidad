@@ -166,6 +166,12 @@ func (fc *FrequencyCollector) handleAbstractWordsPacket(packet external.Packet[i
 		return
 	}
 
+	if err := fc.resultQueue.Flush(packet.ClientID); err != nil {
+		slog.Error("While flushing intersections", "client", packet.ClientID, "err", err)
+		nack()
+		return
+	}
+
 	fc.resultsSync.Sent(packet.ClientID, sent)
 	if err := fc.markProcessed(packet.ClientID, uint32(len(packet.Items))); err != nil {
 		slog.Error("While marking abstract words as processed", "client", packet.ClientID, "err", err)

@@ -137,6 +137,12 @@ func (f *ImageFetcher) handleImageCandidatesPacket(packet external.Packet[inner.
 		return
 	}
 
+	if err := f.resultQueue.Flush(packet.ClientID); err != nil {
+		slog.Error("While flushing image results", "client", packet.ClientID, "err", err)
+		nack()
+		return
+	}
+
 	f.synchronizer.Sent(packet.ClientID, sent)
 	if err := f.synchronizer.Processed(packet.ClientID, uint32(len(packet.Items))); err != nil {
 		slog.Error("While marking image candidates as processed", "client", packet.ClientID, "err", err)
@@ -158,8 +164,6 @@ func (f *ImageFetcher) handleCandidates(clientID clientid.ID, batch []inner.Imag
 	return sent, nil
 }
 
-// handleCandidate sends the candidate with its image and reports whether it did. A candidate
-// without an image, or whose image can't be fetched, is skipped: it's not an error.
 func (f *ImageFetcher) handleCandidate(clientID clientid.ID, metadata inner.ImageCandidateMetadata) (bool, error) {
 	if metadata.ImageUrl == "" {
 		return false, nil
