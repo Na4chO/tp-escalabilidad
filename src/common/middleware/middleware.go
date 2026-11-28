@@ -8,6 +8,7 @@ var (
 	ErrMessageMiddlewareMessage      = errors.New("message middleware: message error")
 	ErrMessageMiddlewareDisconnected = errors.New("message middleware: disconnected")
 	ErrMessageMiddlewareClose        = errors.New("message middleware: close error")
+	ErrMessageMiddlewareNoQueue      = errors.New("message middleware: created without a queue, it can only publish")
 )
 
 type Message struct {

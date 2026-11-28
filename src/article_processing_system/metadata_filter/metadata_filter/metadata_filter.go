@@ -3,7 +3,6 @@ package metadatafilter
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"hash/fnv"
 	"log/slog"
 	"os"
@@ -44,21 +43,27 @@ type MetadataFilter struct {
 func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
-	metadataQueue, err := common.NewPacketQueue[inner.Metadata]("metadata", connSettings, cfg.BatchSize)
+	metadataQueue, err := common.NewPacketQueue[inner.Metadata](common.QueueMetadata, connSettings, cfg.BatchSize)
 	if err != nil {
 		return nil, err
 	}
 
-	resultQueue, err := common.NewPacketQueue[inner.QueryResult]("queryResult", connSettings, common.ResultsBatchSize)
+	resultQueue, err := common.NewPacketQueue[inner.QueryResult](common.QueueQueryResult, connSettings, common.ResultsBatchSize)
 	if err != nil {
 		metadataQueue.Close()
 		return nil, err
 	}
 
-	imageCandidatesEx, err := middleware.CreateExchangeMiddleware(common.ExchangeImageCandidates, nil, connSettings)
+	imageCandidatesEx, err := middleware.CreateExchangeMiddleware(common.ExchangeImageCandidates, nil, connSettings, "")
 	if err != nil {
 		metadataQueue.Close()
 		resultQueue.Close()
+		return nil, err
+	}
+	if err := common.DeclarePartitionQueues(imageCandidatesEx, common.ExchangeImageCandidates, cfg.ImageFetcherCount); err != nil {
+		metadataQueue.Close()
+		resultQueue.Close()
+		imageCandidatesEx.Close()
 		return nil, err
 	}
 
@@ -237,7 +242,7 @@ func (mf *MetadataFilter) sendImageCandidatesEOF(clientID clientid.ID, total uin
 }
 
 func imageKey(partition int) string {
-	return fmt.Sprintf("img-%d", partition)
+	return common.PartitionKey(common.ExchangeImageCandidates, partition)
 }
 
 func parseDateModified(value string) (time.Time, bool) {

@@ -45,16 +45,27 @@ func NewAbstractPreprocessing(cfg *config.Config) (*AbstractPreprocessing, error
 		return nil, err
 	}
 
-	wordsExchange, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractWords, nil, connSettings)
+	wordsExchange, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractWords, nil, connSettings, "")
 	if err != nil {
 		inputQueue.Close()
 		return nil, err
 	}
+	if err := common.DeclarePartitionQueues(wordsExchange, common.ExchangeAbstractWords, cfg.FrequencyCollectorAmount); err != nil {
+		inputQueue.Close()
+		wordsExchange.Close()
+		return nil, err
+	}
 
-	until2020, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractsUntil2020, nil, connSettings)
+	until2020, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractsUntil2020, nil, connSettings, "")
 	if err != nil {
 		inputQueue.Close()
 		wordsExchange.Close()
+		return nil, err
+	}
+	if err := common.DeclarePartitionQueues(until2020, common.ExchangeAbstractsUntil2020, cfg.AverageCalculatorAmount); err != nil {
+		inputQueue.Close()
+		wordsExchange.Close()
+		until2020.Close()
 		return nil, err
 	}
 

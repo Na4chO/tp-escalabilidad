@@ -17,7 +17,7 @@ type ExchangeMiddleware struct {
 	isConsuming atomic.Bool
 }
 
-func NewExchangeMiddleware(exchange string, keys []string, connectionSettings ConnSettings) (Router, error) {
+func NewExchangeMiddleware(exchange string, keys []string, connectionSettings ConnSettings, queueName string) (Router, error) {
 	conn, err := amqp.Dial(fmt.Sprintf("amqp://%s:%d", connectionSettings.Hostname, connectionSettings.Port))
 	if err != nil {
 		return nil, err
@@ -42,27 +42,31 @@ func NewExchangeMiddleware(exchange string, keys []string, connectionSettings Co
 		return nil, err
 	}
 
-	queue, err := anonymousQueueDeclare(channel)
-	if err != nil {
-		_ = conn.Close()
-		_ = channel.Close()
-		return nil, err
-	}
-
-	err = bindQueueToTopics(&queue, channel, exchange, keys)
-	if err != nil {
-		_ = conn.Close()
-		_ = channel.Close()
-		return nil, err
-	}
-
-	return &ExchangeMiddleware{
+	em := &ExchangeMiddleware{
 		conn:     conn,
 		channel:  channel,
-		queue:    &queue,
+		queue:    nil,
 		exchange: exchange,
 		topics:   keys,
-	}, nil
+	}
+
+	if queueName != "" {
+		if err := em.DeclareBoundQueue(queueName, keys...); err != nil {
+			_ = conn.Close()
+			_ = channel.Close()
+			return nil, err
+		}
+		em.queue = &amqp.Queue{Name: queueName}
+	}
+	return em, nil
+}
+
+func (em *ExchangeMiddleware) DeclareBoundQueue(queueName string, keys ...string) error {
+	queue, err := queueDeclare(queueName, em.channel)
+	if err != nil {
+		return ErrMessageMiddlewareMessage
+	}
+	return bindQueueToTopics(&queue, em.channel, em.exchange, keys)
 }
 
 func (em *ExchangeMiddleware) StartConsuming(callbackFunc func(msg Message, ack func(), nack func())) error {
@@ -157,22 +161,6 @@ func bindQueueToTopics(queue *amqp.Queue, channel *amqp.Channel, exchange string
 	return nil
 }
 
-func anonymousQueueDeclare(channel *amqp.Channel) (amqp.Queue, error) {
-	queue, err := channel.QueueDeclare(
-		"",
-		false,
-		false,
-		true,
-		false,
-		nil,
-	)
-	if err != nil {
-		return amqp.Queue{}, ErrMessageMiddlewareMessage
-	}
-
-	return queue, nil
-}
-
 func (em *ExchangeMiddleware) publish(msg Message, topic string) error {
 	err := em.channel.Publish(
 		em.exchange,
@@ -193,6 +181,9 @@ func (em *ExchangeMiddleware) publish(msg Message, topic string) error {
 }
 
 func (em *ExchangeMiddleware) consume() (<-chan amqp.Delivery, error) {
+	if em.queue == nil {
+		return nil, ErrMessageMiddlewareNoQueue
+	}
 	msgs, err := em.channel.Consume(
 		em.queue.Name,
 		em.consumerTag(),

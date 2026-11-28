@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/Na4chO/tp-escalabilidad/common"
 	clientid "github.com/Na4chO/tp-escalabilidad/common/client_id"
 	"github.com/Na4chO/tp-escalabilidad/common/external"
 	"github.com/Na4chO/tp-escalabilidad/common/inner"
@@ -34,7 +35,8 @@ type Synchronizer struct {
 }
 
 func NewSynchronizer(instanceID string, exchangeName string, connSettings middleware.ConnSettings, onSynced SyncedCallback, onFinished FinishedCallback) (*Synchronizer, error) {
-	exchange, err := middleware.CreateExchangeMiddleware(exchangeName, []string{syncKey}, connSettings)
+	queueName := common.InstanceQueue(exchangeName, instanceID)
+	exchange, err := middleware.CreateExchangeMiddleware(exchangeName, []string{syncKey}, connSettings, queueName)
 	if err != nil {
 		return nil, fmt.Errorf("creating sync exchange: %w", err)
 	}

@@ -38,7 +38,7 @@ func NewTopAggregator(cfg *config.Config) (*TopAggregator, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
 	inputKey := common.PartitionKey(common.ExchangePartialTops, cfg.ID)
-	partialTopExchange, err := middleware.CreateExchangeMiddleware(common.ExchangePartialTops, []string{inputKey}, connSettings)
+	partialTopExchange, err := middleware.CreateExchangeMiddleware(common.ExchangePartialTops, []string{inputKey}, connSettings, inputKey)
 	if err != nil {
 		return nil, err
 	}
