@@ -166,30 +166,45 @@ func (mf *MetadataFilter) handleMetadataPacket(packet external.Packet[inner.Meta
 		return
 	}
 
-	if err := mf.handleMetadata(packet.ClientID, packet.Items); err != nil {
+	results, candidates, err := mf.handleMetadata(packet.ClientID, packet.Items)
+	if err != nil {
 		slog.Error("While handling metadata", "err", err)
 		nack()
 		return
 	}
+
+	mf.resultsSync.Sent(packet.ClientID, results)
+	mf.imageSync.Sent(packet.ClientID, candidates)
+	if err := mf.markProcessed(packet.ClientID, uint32(len(packet.Items))); err != nil {
+		slog.Error("While marking metadata as processed", "err", err)
+	}
 	ack()
 }
 
-func (mf *MetadataFilter) handleMetadata(clientID clientid.ID, batch []inner.Metadata) (err error) {
-	defer func() { err = errors.Join(err, mf.markProcessed(clientID, uint32(len(batch)))) }()
+func (mf *MetadataFilter) handleMetadata(clientID clientid.ID, batch []inner.Metadata) (results uint32, candidates uint32, err error) {
 	for _, metadata := range batch {
-		err = errors.Join(err, mf.filterMetadata(clientID, metadata))
+		sentResult, sentCandidate, err := mf.filterMetadata(clientID, metadata)
+		if err != nil {
+			return 0, 0, err
+		}
+		if sentResult {
+			results++
+		}
+		if sentCandidate {
+			candidates++
+		}
 	}
-	return err
+	return results, candidates, nil
 }
 
-func (mf *MetadataFilter) filterMetadata(clientID clientid.ID, metadata inner.Metadata) error {
+func (mf *MetadataFilter) filterMetadata(clientID clientid.ID, metadata inner.Metadata) (sentResult bool, sentCandidate bool, err error) {
 	date, ok := parseDateModified(metadata.DateModified)
 	if !ok {
 		slog.Warn("Invalid date modified", "date", metadata.DateModified)
-		return nil
+		return false, false, nil
 	}
 	if isAfter2020(date) {
-		return nil
+		return false, false, nil
 	}
 	if metadata.InLanguage == "en" {
 		result := inner.QueryResult{
@@ -198,9 +213,9 @@ func (mf *MetadataFilter) filterMetadata(clientID clientid.ID, metadata inner.Me
 			DateModified: date.Format(time.RFC3339),
 		}
 		if err := mf.resultQueue.SendData(clientID, result); err != nil {
-			return err
+			return false, false, err
 		}
-		mf.resultsSync.Sent(clientID, 1)
+		sentResult = true
 	}
 	if hasBiographySection(metadata.Sections) {
 		candidate := inner.ImageCandidateMetadata{
@@ -209,11 +224,11 @@ func (mf *MetadataFilter) filterMetadata(clientID clientid.ID, metadata inner.Me
 			ImageUrl: metadata.ImageUrl,
 		}
 		if err := mf.imageCandidates.Add(clientID, imageKey(mf.imagePartition(metadata.ImageUrl)), candidate); err != nil {
-			return err
+			return false, false, err
 		}
-		mf.imageSync.Sent(clientID, 1)
+		sentCandidate = true
 	}
-	return nil
+	return sentResult, sentCandidate, nil
 }
 
 func (mf *MetadataFilter) handleEOFPacket(packet external.Packet[inner.Metadata]) error {
