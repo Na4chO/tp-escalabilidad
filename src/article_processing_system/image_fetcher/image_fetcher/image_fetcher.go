@@ -120,56 +120,74 @@ func (f *ImageFetcher) closeMiddlewares() error {
 }
 
 func (f *ImageFetcher) handleImageCandidatesPacket(packet external.Packet[inner.ImageCandidateMetadata], ack func(), nack func()) {
-	var err error
 	if packet.IsEof {
-		err = f.synchronizer.EndOfData(packet.ClientID, packet.Total)
-	} else {
-		err = f.handleCandidates(packet.ClientID, packet.Items)
+		if err := f.synchronizer.EndOfData(packet.ClientID, packet.Total); err != nil {
+			slog.Error("While handling image candidates EOF", "client", packet.ClientID, "err", err)
+			nack()
+			return
+		}
+		ack()
+		return
 	}
+
+	sent, err := f.handleCandidates(packet.ClientID, packet.Items)
 	if err != nil {
-		slog.Error("While handling image candidate", "client", packet.ClientID, "isEOF", packet.IsEof, "err", err)
+		slog.Error("While handling image candidates", "client", packet.ClientID, "err", err)
 		nack()
 		return
+	}
+
+	f.synchronizer.Sent(packet.ClientID, sent)
+	if err := f.synchronizer.Processed(packet.ClientID, uint32(len(packet.Items))); err != nil {
+		slog.Error("While marking image candidates as processed", "client", packet.ClientID, "err", err)
 	}
 	ack()
 }
 
-func (f *ImageFetcher) handleCandidates(clientID clientid.ID, batch []inner.ImageCandidateMetadata) (err error) {
-	defer func() { err = errors.Join(err, f.synchronizer.Processed(clientID, uint32(len(batch)))) }()
+func (f *ImageFetcher) handleCandidates(clientID clientid.ID, batch []inner.ImageCandidateMetadata) (uint32, error) {
+	var sent uint32
 	for _, candidate := range batch {
-		err = errors.Join(err, f.handleCandidate(clientID, candidate))
+		sentResult, err := f.handleCandidate(clientID, candidate)
+		if err != nil {
+			return 0, err
+		}
+		if sentResult {
+			sent++
+		}
 	}
-	return err
+	return sent, nil
 }
 
-func (f *ImageFetcher) handleCandidate(clientID clientid.ID, metadata inner.ImageCandidateMetadata) (err error) {
+// handleCandidate sends the candidate with its image and reports whether it did. A candidate
+// without an image, or whose image can't be fetched, is skipped: it's not an error.
+func (f *ImageFetcher) handleCandidate(clientID clientid.ID, metadata inner.ImageCandidateMetadata) (bool, error) {
 	if metadata.ImageUrl == "" {
-		return nil
+		return false, nil
 	}
 
 	image, ok := f.imageCache.Get(metadata.ImageUrl)
 	if !ok {
+		var err error
 		if image, err = f.fetchImage(metadata.ImageUrl); err != nil {
 			slog.Warn("Skipping article, could not fetch image", "url", metadata.Url, "image", metadata.ImageUrl, "err", err)
-			return nil
+			return false, nil
 		}
 		f.imageCache.Put(metadata.ImageUrl, image)
 	}
 
-	return f.sendResult(clientID, metadata, image)
+	if err := f.sendResult(clientID, metadata, image); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (f *ImageFetcher) sendResult(clientID clientid.ID, metadata inner.ImageCandidateMetadata, image []byte) error {
-	if err := f.resultQueue.SendData(clientID, inner.QueryResult{
+	return f.resultQueue.SendData(clientID, inner.QueryResult{
 		QueryType: inner.QueryImage,
 		Name:      metadata.Name,
 		Url:       metadata.Url,
 		Image:     image,
-	}); err != nil {
-		return err
-	}
-	f.synchronizer.Sent(clientID, 1)
-	return nil
+	})
 }
 
 func (f *ImageFetcher) onSynced(clientID clientid.ID) {
