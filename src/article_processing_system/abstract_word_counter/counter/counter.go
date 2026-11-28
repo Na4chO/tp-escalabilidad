@@ -1,7 +1,6 @@
 package counter
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -103,28 +102,35 @@ func (c *Counter) Close() {
 }
 
 func (c *Counter) handleInput(packet external.Packet[inner.AbstractWordCount], ack func(), nack func()) {
-	var err error
 	if packet.IsEof {
-		err = c.handleEof(packet.ClientID, packet.Total)
-	} else {
-		err = c.handleWordCounts(packet.ClientID, packet.Items)
+		if err := c.handleEof(packet.ClientID, packet.Total); err != nil {
+			slog.Error("While handling word counts EOF", "client", packet.ClientID, "err", err)
+			nack()
+			return
+		}
+		ack()
+		return
 	}
-	if err != nil {
-		slog.Error("While handling message", "client", packet.ClientID, "err", err)
+
+	if err := c.handleWordCounts(packet.ClientID, packet.Items); err != nil {
+		slog.Error("While handling word counts", "client", packet.ClientID, "err", err)
 		nack()
 		return
+	}
+
+	if err := c.synchronizer.Processed(packet.ClientID, uint32(len(packet.Items))); err != nil {
+		slog.Error("While marking word counts as processed", "client", packet.ClientID, "err", err)
 	}
 	ack()
 }
 
-func (c *Counter) handleWordCounts(clientID clientid.ID, batch []inner.AbstractWordCount) (err error) {
-	defer func() { err = errors.Join(err, c.synchronizer.Processed(clientID, uint32(len(batch)))) }()
+func (c *Counter) handleWordCounts(clientID clientid.ID, batch []inner.AbstractWordCount) error {
 	for _, wordCount := range batch {
-		if appendErr := appendCount(c.countsDir, clientID, wordCount.Url, wordCount.Count); appendErr != nil {
-			err = errors.Join(err, fmt.Errorf("storing word count: %w", appendErr))
+		if err := appendCount(c.countsDir, clientID, wordCount.Url, wordCount.Count); err != nil {
+			return fmt.Errorf("storing word count: %w", err)
 		}
 	}
-	return err
+	return nil
 }
 
 func (c *Counter) handleEof(clientID clientid.ID, total uint32) error {
