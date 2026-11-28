@@ -3,6 +3,7 @@ package health
 import (
 	"encoding/binary"
 	"fmt"
+	"slices"
 )
 
 type MsgType byte
@@ -12,7 +13,7 @@ const (
 	Pong
 )
 
-// | type (1B) | seq (4B) | payload (0..MaxPayloadSize) |
+// | type (1B) | seq (4B) | payload (0...MaxPayloadSize) |
 const (
 	MsgSize        = 5
 	MaxMsgSize     = 1400
@@ -41,7 +42,7 @@ func Decode(data []byte) (Message, error) {
 		Seq:  binary.BigEndian.Uint32(data[1:5]),
 	}
 	if len(data) > MsgSize {
-		msg.Payload = append([]byte(nil), data[MsgSize:]...)
+		msg.Payload = slices.Clone(data[MsgSize:])
 	}
 	return msg, nil
 }

@@ -180,16 +180,13 @@ func (e *Elector) tick() {
 }
 
 func (e *Elector) handle(msg Message) {
-	if msg.Type == Coordinator {
-		e.handleCoordinator(msg)
-		return
-	}
-
-	if msg.Round > e.round {
+	if msg.Type != Coordinator && msg.Round > e.round {
 		e.round = msg.Round
 	}
 
 	switch msg.Type {
+	case Coordinator:
+		e.handleCoordinator(msg)
 	case WhoIsLeader:
 		if e.isLeader() {
 			e.send(msg.From, Coordinator)

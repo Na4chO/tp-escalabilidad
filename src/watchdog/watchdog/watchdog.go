@@ -86,7 +86,11 @@ func (w *Watchdog) Run() error {
 	if err != nil {
 		return fmt.Errorf("starting health responder: %w", err)
 	}
-	defer stopHealth()
+	defer func() {
+		if err := stopHealth(); err != nil {
+			slog.Warn("While stopping health responder", "err", err)
+		}
+	}()
 
 	roleDone := make(chan struct{})
 	go func() {
