@@ -207,6 +207,16 @@ func (p *AbstractPreprocessing) handlePacket(packet external.Packet[inner.Abstra
 		return
 	}
 
+	if err := errors.Join(
+		p.words.Flush(packet.ClientID),
+		p.until2020Counts.Flush(packet.ClientID),
+		p.from2021.Flush(packet.ClientID),
+	); err != nil {
+		slog.Error("While flushing abstract outputs", "client", packet.ClientID, "err", err)
+		nack()
+		return
+	}
+
 	p.markSent(packet.ClientID, sent)
 	if err := p.markProcessed(packet.ClientID, uint32(len(packet.Items))); err != nil {
 		slog.Error("While marking abstracts as processed", "client", packet.ClientID, "err", err)
