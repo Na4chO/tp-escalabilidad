@@ -76,7 +76,7 @@ func NewCounter(instanceID string, connSettings middleware.ConnSettings, batchSi
 func (c *Counter) Run() error {
 	errs := make(chan error, 3)
 	go func() { errs <- c.synchronizer.StartConsuming() }()
-	go func() { errs <- c.averages.StartConsuming(c.handleAverage) }()
+	go func() { errs <- common.ConsumePackets(c.averages, c.handleAverage) }()
 	go func() { errs <- c.input.StartConsuming(c.handleInput) }()
 
 	var firstErr error
@@ -131,14 +131,7 @@ func (c *Counter) handleEof(clientID clientid.ID, total uint32) error {
 	return c.synchronizer.EndOfData(clientID, total)
 }
 
-func (c *Counter) handleAverage(msg middleware.Message, ack func(), nack func()) {
-	packet, err := external.DecodePacket[inner.Average]([]byte(msg.Body))
-	if err != nil {
-		slog.Error("Discarding average message", "err", err)
-		nack()
-		return
-	}
-
+func (c *Counter) handleAverage(packet external.Packet[inner.Average], ack func(), nack func()) {
 	avg := packet.Payload.Average
 	c.filterIfReady(packet.ClientID, func(p *pending) { p.avg = &avg })
 	ack()
