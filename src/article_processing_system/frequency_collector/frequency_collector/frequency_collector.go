@@ -101,7 +101,7 @@ func (fc *FrequencyCollector) Run() error {
 	go fc.handleSignals()
 
 	errs := make(chan error, 3)
-	go func() { errs <- fc.wordsExchange.StartConsuming(fc.handleAbstractWordsMessage) }()
+	go func() { errs <- common.ConsumePackets(fc.wordsExchange, fc.handleAbstractWordsPacket) }()
 	go func() { errs <- fc.partialTopSync.StartConsuming() }()
 	go func() { errs <- fc.resultsSync.StartConsuming() }()
 
@@ -146,17 +146,6 @@ func (fc *FrequencyCollector) Close() error {
 		errs = append(errs, fc.resultsSync.Close())
 	}
 	return errors.Join(errs...)
-}
-
-func (fc *FrequencyCollector) handleAbstractWordsMessage(msg middleware.Message, ack func(), nack func()) {
-	packet, err := external.DecodePacket[inner.AbstractWords]([]byte(msg.Body))
-	if err != nil {
-		slog.Error("Discarding abstract words message", "err", err)
-		nack()
-		return
-	}
-
-	fc.handleAbstractWordsPacket(packet, ack, nack)
 }
 
 func (fc *FrequencyCollector) handleAbstractWordsPacket(packet external.Packet[inner.AbstractWords], ack func(), nack func()) {
