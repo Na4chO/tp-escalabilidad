@@ -78,14 +78,7 @@ func (q *PacketQueue[T]) SendEOFWithPayload(clientID clientid.ID, payload T) err
 }
 
 func (q *PacketQueue[T]) StartConsuming(callback func(packet external.Packet[T], ack func(), nack func())) error {
-	return q.mw.StartConsuming(func(msg middleware.Message, ack func(), nack func()) {
-		packet, err := external.DecodePacket[T]([]byte(msg.Body))
-		if err != nil {
-			nack()
-			return
-		}
-		callback(packet, ack, nack)
-	})
+	return ConsumePackets(q.mw, callback)
 }
 
 func (q *PacketQueue[T]) StopConsuming() error {
