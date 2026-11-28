@@ -79,7 +79,7 @@ func (f *ImageFetcher) Run() error {
 	go f.handleSignals()
 
 	errs := make(chan error, 2)
-	go func() { errs <- f.imageCandidatesEx.StartConsuming(f.handleImageCandidatesMessage) }()
+	go func() { errs <- common.ConsumePackets(f.imageCandidatesEx, f.handleImageCandidatesPacket) }()
 	go func() { errs <- f.synchronizer.StartConsuming() }()
 
 	var firstErr error
@@ -119,14 +119,8 @@ func (f *ImageFetcher) closeMiddlewares() error {
 	)
 }
 
-func (f *ImageFetcher) handleImageCandidatesMessage(msg middleware.Message, ack func(), nack func()) {
-	packet, err := external.DecodePacket[inner.ImageCandidateMetadata]([]byte(msg.Body))
-	if err != nil {
-		slog.Error("While decoding image candidate packet", "err", err)
-		nack()
-		return
-	}
-
+func (f *ImageFetcher) handleImageCandidatesPacket(packet external.Packet[inner.ImageCandidateMetadata], ack func(), nack func()) {
+	var err error
 	if packet.IsEof {
 		err = f.synchronizer.EndOfData(packet.ClientID, packet.Total)
 	} else {
