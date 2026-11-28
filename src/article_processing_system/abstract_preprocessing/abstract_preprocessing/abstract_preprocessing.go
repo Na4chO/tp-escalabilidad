@@ -190,55 +190,82 @@ func (p *AbstractPreprocessing) handleSignals() {
 }
 
 func (p *AbstractPreprocessing) handlePacket(packet external.Packet[inner.Abstract], ack func(), nack func()) {
-	var err error
 	if packet.IsEof {
-		err = p.handleEOF(packet)
-	} else {
-		err = p.handleAbstracts(packet.ClientID, packet.Items)
+		if err := p.handleEOF(packet); err != nil {
+			slog.Error("While handling abstract EOF", "client", packet.ClientID, "err", err)
+			nack()
+			return
+		}
+		ack()
+		return
 	}
 
+	sent, err := p.handleAbstracts(packet.ClientID, packet.Items)
 	if err != nil {
-		slog.Error("While handling abstract packet", "client", packet.ClientID, "isEOF", packet.IsEof, "err", err)
+		slog.Error("While handling abstracts", "client", packet.ClientID, "err", err)
 		nack()
 		return
+	}
+
+	p.markSent(packet.ClientID, sent)
+	if err := p.markProcessed(packet.ClientID, uint32(len(packet.Items))); err != nil {
+		slog.Error("While marking abstracts as processed", "client", packet.ClientID, "err", err)
 	}
 	ack()
 }
 
-func (p *AbstractPreprocessing) handleAbstracts(clientID clientid.ID, batch []inner.Abstract) (err error) {
-	defer func() { err = errors.Join(err, p.markProcessed(clientID, uint32(len(batch)))) }()
+func (p *AbstractPreprocessing) handleAbstracts(clientID clientid.ID, batch []inner.Abstract) (sentCounts, error) {
+	var total sentCounts
 	for _, abstract := range batch {
-		err = errors.Join(err, p.handleAbstract(clientID, abstract))
+		sent, err := p.handleAbstract(clientID, abstract)
+		if err != nil {
+			return sentCounts{}, err
+		}
+		total.add(sent)
 	}
-	return err
+	return total, nil
 }
 
-func (p *AbstractPreprocessing) handleAbstract(clientID clientid.ID, abstract inner.Abstract) error {
+func (p *AbstractPreprocessing) handleAbstract(clientID clientid.ID, abstract inner.Abstract) (sentCounts, error) {
 	words := extractWords(abstract.Abstract)
 
-	if err := p.sendAbstractWords(clientID, abstract.InLanguage, words); err != nil {
-		return err
+	wordGroups, err := p.sendAbstractWords(clientID, abstract.InLanguage, words)
+	if err != nil {
+		return sentCounts{}, err
 	}
 
-	return p.handleWordCount(clientID, abstract, uint32(len(words)))
+	toUntil2020, toFrom2021, err := p.handleWordCount(clientID, abstract, uint32(len(words)))
+	if err != nil {
+		return sentCounts{}, err
+	}
+
+	sent := sentCounts{words: wordGroups}
+	if toUntil2020 {
+		sent.until2020 = 1
+	}
+	if toFrom2021 {
+		sent.from2021 = 1
+	}
+	return sent, nil
 }
 
-func (p *AbstractPreprocessing) sendAbstractWords(clientID clientid.ID, inLanguage string, words []string) error {
+func (p *AbstractPreprocessing) sendAbstractWords(clientID clientid.ID, inLanguage string, words []string) (uint32, error) {
+	var groups uint32
 	for partition, partitionWords := range groupWordsByPartition(clientID, words, p.frequencyCollectorAmount) {
 		key := common.PartitionKey(common.ExchangeAbstractWords, partition)
 		if err := p.words.Add(clientID, key, inner.AbstractWords{Words: partitionWords, InLanguage: inLanguage}); err != nil {
-			return fmt.Errorf("sending abstract words to %s: %w", key, err)
+			return 0, fmt.Errorf("sending abstract words to %s: %w", key, err)
 		}
-		p.wordsSync.Sent(clientID, 1)
+		groups++
 	}
-	return nil
+	return groups, nil
 }
 
-func (p *AbstractPreprocessing) handleWordCount(clientID clientid.ID, abstract inner.Abstract, count uint32) error {
+func (p *AbstractPreprocessing) handleWordCount(clientID clientid.ID, abstract inner.Abstract, count uint32) (toUntil2020 bool, toFrom2021 bool, err error) {
 	date, ok := parseDateModified(abstract.DateModified)
 	if !ok {
 		slog.Warn("Invalid date modified", "client", clientID, "date", abstract.DateModified)
-		return nil
+		return false, false, nil
 	}
 
 	wordCount := inner.AbstractWordCount{
@@ -248,17 +275,15 @@ func (p *AbstractPreprocessing) handleWordCount(clientID clientid.ID, abstract i
 
 	if date.Year() <= 2020 {
 		if err := p.until2020Counts.Add(clientID, p.until2020Key(clientID), wordCount); err != nil {
-			return fmt.Errorf("sending word count to abstracts until 2020: %w", err)
+			return false, false, fmt.Errorf("sending word count to abstracts until 2020: %w", err)
 		}
-		p.until2020Sync.Sent(clientID, 1)
-		return nil
+		return true, false, nil
 	}
 
 	if err := p.from2021.SendData(clientID, wordCount); err != nil {
-		return fmt.Errorf("sending word count to abstracts from 2021: %w", err)
+		return false, false, fmt.Errorf("sending word count to abstracts from 2021: %w", err)
 	}
-	p.from2021Sync.Sent(clientID, 1)
-	return nil
+	return false, true, nil
 }
 
 func (p *AbstractPreprocessing) handleEOF(packet external.Packet[inner.Abstract]) error {

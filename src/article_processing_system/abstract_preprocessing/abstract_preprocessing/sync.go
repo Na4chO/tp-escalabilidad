@@ -40,6 +40,24 @@ func (t syncTarget) String() string {
 	}
 }
 
+type sentCounts struct {
+	words     uint32 // sent to the frequency collectors
+	until2020 uint32 // sent to the average calculators
+	from2021  uint32 // sent to the word counters
+}
+
+func (c *sentCounts) add(other sentCounts) {
+	c.words += other.words
+	c.until2020 += other.until2020
+	c.from2021 += other.from2021
+}
+
+func (p *AbstractPreprocessing) markSent(clientID clientid.ID, sent sentCounts) {
+	p.wordsSync.Sent(clientID, sent.words)
+	p.until2020Sync.Sent(clientID, sent.until2020)
+	p.from2021Sync.Sent(clientID, sent.from2021)
+}
+
 func (p *AbstractPreprocessing) markProcessed(clientID clientid.ID, count uint32) error {
 	return errors.Join(
 		p.wordsSync.Processed(clientID, count),
