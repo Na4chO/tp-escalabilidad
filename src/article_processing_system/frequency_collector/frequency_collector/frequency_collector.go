@@ -149,17 +149,26 @@ func (fc *FrequencyCollector) Close() error {
 }
 
 func (fc *FrequencyCollector) handleAbstractWordsPacket(packet external.Packet[inner.AbstractWords], ack func(), nack func()) {
-	var err error
 	if packet.IsEof {
-		err = fc.handleEOFPacket(packet)
-	} else {
-		err = fc.handleAbstractWords(packet)
+		if err := fc.handleEOFPacket(packet); err != nil {
+			slog.Error("While handling abstract words EOF", "client", packet.ClientID, "err", err)
+			nack()
+			return
+		}
+		ack()
+		return
 	}
 
+	sent, err := fc.handleAbstractWords(packet)
 	if err != nil {
-		slog.Error("While handling abstract words packet", "client", packet.ClientID, "isEOF", packet.IsEof, "err", err)
+		slog.Error("While handling abstract words", "client", packet.ClientID, "err", err)
 		nack()
 		return
+	}
+
+	fc.resultsSync.Sent(packet.ClientID, sent)
+	if err := fc.markProcessed(packet.ClientID, uint32(len(packet.Items))); err != nil {
+		slog.Error("While marking abstract words as processed", "client", packet.ClientID, "err", err)
 	}
 	ack()
 }
@@ -172,21 +181,19 @@ func (fc *FrequencyCollector) handleSignals() {
 	fc.Stop()
 }
 
-func (fc *FrequencyCollector) handleAbstractWords(packet external.Packet[inner.AbstractWords]) (err error) {
-	defer func() { err = errors.Join(err, fc.markProcessed(packet.ClientID, uint32(len(packet.Items)))) }()
-
+func (fc *FrequencyCollector) handleAbstractWords(packet external.Packet[inner.AbstractWords]) (uint32, error) {
+	var sent uint32
 	for _, abstractWords := range packet.Items {
 		intersections := fc.updateFrequencies(packet.ClientID, abstractWords)
 		if len(intersections) == 0 {
 			continue
 		}
-		if sendErr := fc.sendIntersections(packet.ClientID, intersections); sendErr != nil {
-			err = errors.Join(err, sendErr)
-			continue
+		if err := fc.sendIntersections(packet.ClientID, intersections); err != nil {
+			return 0, err
 		}
-		fc.resultsSync.Sent(packet.ClientID, 1)
+		sent++
 	}
-	return err
+	return sent, nil
 }
 
 func (fc *FrequencyCollector) handleEOFPacket(packet external.Packet[inner.AbstractWords]) error {
