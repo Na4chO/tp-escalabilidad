@@ -173,6 +173,15 @@ func (mf *MetadataFilter) handleMetadataPacket(packet external.Packet[inner.Meta
 		return
 	}
 
+	if err := errors.Join(
+		mf.resultQueue.Flush(packet.ClientID),
+		mf.imageCandidates.Flush(packet.ClientID),
+	); err != nil {
+		slog.Error("While flushing metadata outputs", "err", err)
+		nack()
+		return
+	}
+
 	mf.resultsSync.Sent(packet.ClientID, results)
 	mf.imageSync.Sent(packet.ClientID, candidates)
 	if err := mf.markProcessed(packet.ClientID, uint32(len(packet.Items))); err != nil {
