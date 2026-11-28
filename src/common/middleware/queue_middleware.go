@@ -59,7 +59,8 @@ func (qm *QueueMiddleware) StartConsuming(callbackFunc func(msg Message, ack fun
 	for d := range msgs {
 		msg := Message{Body: string(d.Body)}
 		ack := func() { _ = d.Ack(false) }
-		nack := func() { _ = d.Nack(false, false) }
+		// a failed message goes back to the queue to be retried
+		nack := func() { _ = d.Nack(false, true) }
 
 		callbackFunc(msg, ack, nack)
 	}
