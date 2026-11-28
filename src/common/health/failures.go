@@ -6,15 +6,9 @@ import (
 	"slices"
 )
 
-// Failures maps a node name to its consecutive failed checks. Nodes that answered are not in it.
 type Failures map[string]int
 
-// EncodeFailures serializes the failure counters to travel in a PONG payload:
-//
-//	| count (1B) | count × ( nameLen (1B) | name | failures (1B) ) |
-//
-// Without failures it returns nil (PONG without payload). Counters above 255 are sent as 255.
-// Entries that don't fit in MaxPayloadSize are left out.
+// | count (1B) | count × ( nameLen (1B) | name | failures (1B) ) |
 func EncodeFailures(failures Failures) []byte {
 	names := make([]string, 0, len(failures))
 	for name, count := range failures {
@@ -40,7 +34,6 @@ func EncodeFailures(failures Failures) []byte {
 	return buf
 }
 
-// DecodeFailures is the inverse of EncodeFailures. An empty payload means no failures.
 func DecodeFailures(data []byte) (Failures, error) {
 	failures := Failures{}
 	if len(data) == 0 {

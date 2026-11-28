@@ -18,29 +18,19 @@ import (
 	"github.com/Na4chO/tp-escalabilidad/watchdog/reviver"
 )
 
-// Watchdog has two monitors and switches between them according to the elected leader:
-//   - nodesMonitor: the pipeline nodes and the other watchdogs, reviving them. Created once and only
-//     running while this watchdog is the leader. Its counters travel in every PONG of the leader.
-//   - leader: only the elected leader. Running while this watchdog is a follower and recreated
-//     when the leader changes. Each PONG overwrites the counters of the (stopped) nodesMonitor and,
-//     if the leader stops answering, it reports it to the elector. So when a follower wins, its
-//     nodesMonitor starts from the leader's last counters instead of starting over.
 type Watchdog struct {
 	cfg          *config.Config
 	settings     health.MonitorSettings
 	elector      *election.Elector
 	nodesMonitor *health.Monitor
 
-	// Leader changes notified by the elector: only the latest one matters
 	pendingMu     sync.Mutex
 	pending       uint8
 	leaderChanged chan struct{}
 
-	// Only touched by the role goroutine
 	leader        int
-	leaderMonitor *health.Monitor // nil while this watchdog is the leader
+	leaderMonitor *health.Monitor
 
-	// Read by the health responder goroutine (payload), written by the role goroutine
 	leading atomic.Bool
 }
 
