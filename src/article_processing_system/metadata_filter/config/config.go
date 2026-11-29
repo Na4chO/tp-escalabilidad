@@ -14,6 +14,7 @@ type Config struct {
 	InstanceID        string
 	ImageFetcherCount int
 	BatchSize         int
+	StateDir          string
 }
 
 func NewConfig() (*Config, error) {
@@ -42,11 +43,17 @@ func NewConfig() (*Config, error) {
 		return nil, err
 	}
 
+	stateDir := os.Getenv("STATE_DIR")
+	if stateDir == "" {
+		return nil, errors.New("STATE_DIR environment variable is required")
+	}
+
 	return &Config{
 		MomHost:           momHost,
 		MomPort:           momPort,
 		InstanceID:        instanceID,
 		ImageFetcherCount: imageFetcherCount,
 		BatchSize:         batchSize,
+		StateDir:          stateDir,
 	}, nil
 }

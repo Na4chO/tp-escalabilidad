@@ -78,6 +78,13 @@ func (s *Synchronizer) Processed(clientID clientid.ID, count uint32) error {
 	return s.sendCount(clientID)
 }
 
+func (s *Synchronizer) Restore(clientID clientid.ID, processed uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.processed[clientID] = processed
+}
+
 func (s *Synchronizer) EndOfData(clientID clientid.ID, total uint32) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

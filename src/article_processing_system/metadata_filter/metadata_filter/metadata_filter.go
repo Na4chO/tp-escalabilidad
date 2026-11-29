@@ -21,6 +21,7 @@ import (
 	"github.com/Na4chO/tp-escalabilidad/common/external"
 	"github.com/Na4chO/tp-escalabilidad/common/inner"
 	"github.com/Na4chO/tp-escalabilidad/common/middleware"
+	"github.com/Na4chO/tp-escalabilidad/common/persistence"
 	"github.com/Na4chO/tp-escalabilidad/common/synchronizer"
 )
 
@@ -39,10 +40,16 @@ type MetadataFilter struct {
 	mu                sync.Mutex
 	finished          map[clientid.ID]map[syncTarget]bool
 	imgFetcherCount   int
+	store             *persistence.Store
 }
 
 func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
+
+	store, err := persistence.NewStore(cfg.StateDir)
+	if err != nil {
+		return nil, err
+	}
 
 	metadataQueue, err := common.NewPacketQueue[inner.Metadata]("metadata", connSettings, cfg.BatchSize)
 	if err != nil {
@@ -69,6 +76,7 @@ func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 		resultQueue:       resultQueue,
 		finished:          make(map[clientid.ID]map[syncTarget]bool),
 		imgFetcherCount:   cfg.ImageFetcherCount,
+		store:             store,
 	}
 	mf.running.Store(true)
 
@@ -82,6 +90,11 @@ func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 		mf.closeMiddlewares()
 		mf.resultsSync.Close()
 		return nil, err
+	}
+
+	if err := mf.recover(); err != nil {
+		mf.closeMiddlewares()
+		return nil, fmt.Errorf("recovering state: %w", err)
 	}
 	return mf, nil
 }
