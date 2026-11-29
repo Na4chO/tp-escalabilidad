@@ -15,11 +15,7 @@ func run() int {
 		return 1
 	}
 
-	w, err := watchdog.New(cfg)
-	if err != nil {
-		slog.Error("While creating watchdog", "err", err)
-		return 1
-	}
+	w := watchdog.New(cfg)
 
 	slog.Info("Watchdog started",
 		"id", cfg.ID,

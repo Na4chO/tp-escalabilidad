@@ -29,7 +29,7 @@ type Watchdog struct {
 	leading atomic.Bool
 }
 
-func New(cfg *config.Config) (*Watchdog, error) {
+func New(cfg *config.Config) *Watchdog {
 	w := &Watchdog{
 		cfg: cfg,
 		settings: health.MonitorSettings{
@@ -57,12 +57,8 @@ func New(cfg *config.Config) (*Watchdog, error) {
 			peers[uint8(i)] = net.JoinHostPort(name, strconv.Itoa(cfg.ElectionPort))
 		}
 	}
-	elector, err := election.NewElector(cfg.ID, cfg.ElectionPort, peers, election.DefaultSettings)
-	if err != nil {
-		return nil, err
-	}
-	w.elector = elector
-	return w, nil
+	w.elector = election.NewElector(cfg.ID, cfg.ElectionPort, peers, election.DefaultSettings)
+	return w
 }
 
 func (w *Watchdog) Run() error {
@@ -76,12 +72,14 @@ func (w *Watchdog) Run() error {
 		}
 	}()
 
+	if err := w.elector.Start(); err != nil {
+		return err
+	}
 	roleDone := make(chan struct{})
 	go func() {
 		defer close(roleDone)
 		w.handleLeaderChanges()
 	}()
-	w.elector.Start()
 
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)

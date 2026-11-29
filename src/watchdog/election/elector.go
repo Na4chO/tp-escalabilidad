@@ -39,6 +39,7 @@ const (
 
 type Elector struct {
 	id       uint8
+	port     int
 	peers    map[uint8]string
 	settings Settings
 
@@ -58,25 +59,27 @@ type Elector struct {
 	announceTTL int       // COORDINATOR still to resend
 }
 
-func NewElector(id uint8, port int, peers map[uint8]string, settings Settings) (*Elector, error) {
-	conn, err := net.ListenUDP("udp", &net.UDPAddr{Port: port})
-	if err != nil {
-		return nil, fmt.Errorf("election: listening on port %d: %w", port, err)
-	}
+func NewElector(id uint8, port int, peers map[uint8]string, settings Settings) *Elector {
 	return &Elector{
 		id:         id,
+		port:       port,
 		peers:      peers,
 		settings:   settings,
-		conn:       conn,
 		incoming:   make(chan Message, 16),
 		leaderDown: make(chan uint8, 1),
 		leaders:    make(chan uint8, 1),
 		quit:       make(chan struct{}),
 		leader:     NoLeader,
-	}, nil
+	}
 }
 
-func (e *Elector) Start() {
+func (e *Elector) Start() error {
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{Port: e.port})
+	if err != nil {
+		return fmt.Errorf("election: listening on port %d: %w", e.port, err)
+	}
+	e.conn = conn
+
 	e.wg.Add(2)
 	go func() {
 		defer e.wg.Done()
@@ -86,6 +89,7 @@ func (e *Elector) Start() {
 		defer e.wg.Done()
 		e.loop()
 	}()
+	return nil
 }
 
 func (e *Elector) Stop() {
