@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
-	"sync"
 	"sync/atomic"
 	"syscall"
 
@@ -24,10 +23,6 @@ type Watchdog struct {
 	elector      *election.Elector
 	nodesMonitor *health.Monitor
 
-	pendingMu     sync.Mutex
-	pending       uint8
-	leaderChanged chan struct{}
-
 	leader        int
 	leaderMonitor *health.Monitor
 
@@ -42,8 +37,7 @@ func New(cfg *config.Config) (*Watchdog, error) {
 			MaxFailures: cfg.MaxFailures,
 			Grace:       cfg.ReviveGrace,
 		},
-		leaderChanged: make(chan struct{}, 1),
-		leader:        election.NoLeader,
+		leader: election.NoLeader,
 	}
 
 	targets := make([]health.Target, 0, len(cfg.Nodes)+len(cfg.Peers)-1)
@@ -63,7 +57,7 @@ func New(cfg *config.Config) (*Watchdog, error) {
 			peers[uint8(i)] = net.JoinHostPort(name, strconv.Itoa(cfg.ElectionPort))
 		}
 	}
-	elector, err := election.NewElector(cfg.ID, cfg.ElectionPort, peers, election.DefaultSettings, w.onLeader)
+	elector, err := election.NewElector(cfg.ID, cfg.ElectionPort, peers, election.DefaultSettings)
 	if err != nil {
 		return nil, err
 	}
@@ -94,8 +88,7 @@ func (w *Watchdog) Run() error {
 	sig := <-signals
 	slog.Info("Shutting down", "signal", sig.String())
 
-	w.elector.Stop() // after this, no more leader changes
-	close(w.leaderChanged)
+	w.elector.Stop()
 	<-roleDone
 
 	w.nodesMonitor.Stop()
@@ -105,24 +98,8 @@ func (w *Watchdog) Run() error {
 	return nil
 }
 
-// onLeader runs inside the elector's goroutine: it only leaves the new leader and
-// signals the role goroutine, never blocking (switching roles may take a while).
-func (w *Watchdog) onLeader(leader uint8) {
-	w.pendingMu.Lock()
-	w.pending = leader
-	w.pendingMu.Unlock()
-
-	select {
-	case w.leaderChanged <- struct{}{}:
-	default: // a change is already signaled; it will read the latest leader
-	}
-}
-
 func (w *Watchdog) handleLeaderChanges() {
-	for range w.leaderChanged {
-		w.pendingMu.Lock()
-		leader := w.pending
-		w.pendingMu.Unlock()
+	for leader := range w.elector.Leaders() {
 		w.switchRole(int(leader))
 	}
 }

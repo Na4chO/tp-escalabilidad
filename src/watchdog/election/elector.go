@@ -28,8 +28,6 @@ var DefaultSettings = Settings{
 	AnnounceRepeats:    3,
 }
 
-type OnLeader func(leader uint8)
-
 type state uint8
 
 const (
@@ -43,11 +41,11 @@ type Elector struct {
 	id       uint8
 	peers    map[uint8]string
 	settings Settings
-	onLeader OnLeader
 
 	conn       *net.UDPConn
 	incoming   chan Message
 	leaderDown chan uint8
+	leaders    chan uint8
 	quit       chan struct{}
 	wg         sync.WaitGroup
 
@@ -60,7 +58,7 @@ type Elector struct {
 	announceTTL int       // COORDINATOR still to resend
 }
 
-func NewElector(id uint8, port int, peers map[uint8]string, settings Settings, onLeader OnLeader) (*Elector, error) {
+func NewElector(id uint8, port int, peers map[uint8]string, settings Settings) (*Elector, error) {
 	conn, err := net.ListenUDP("udp", &net.UDPAddr{Port: port})
 	if err != nil {
 		return nil, fmt.Errorf("election: listening on port %d: %w", port, err)
@@ -69,10 +67,10 @@ func NewElector(id uint8, port int, peers map[uint8]string, settings Settings, o
 		id:         id,
 		peers:      peers,
 		settings:   settings,
-		onLeader:   onLeader,
 		conn:       conn,
 		incoming:   make(chan Message, 16),
 		leaderDown: make(chan uint8, 1),
+		leaders:    make(chan uint8, 1),
 		quit:       make(chan struct{}),
 		leader:     NoLeader,
 	}, nil
@@ -94,6 +92,11 @@ func (e *Elector) Stop() {
 	close(e.quit)
 	_ = e.conn.Close()
 	e.wg.Wait()
+	close(e.leaders) // loop already returned: nobody else sends on it
+}
+
+func (e *Elector) Leaders() <-chan uint8 {
+	return e.leaders
 }
 
 func (e *Elector) LeaderDown(leader uint8) {
@@ -265,7 +268,15 @@ func (e *Elector) setLeader(leader int) {
 		return
 	}
 	slog.Info("Leader elected", "leader", leader, "round", e.round, "me", e.id)
-	e.onLeader(uint8(leader))
+	e.notify(uint8(leader))
+}
+
+func (e *Elector) notify(leader uint8) {
+	select {
+	case <-e.leaders:
+	default:
+	}
+	e.leaders <- leader
 }
 
 func (e *Elector) isLeader() bool {
