@@ -20,9 +20,13 @@ func NewPacketQueue[T any](queueName string, settings middleware.ConnSettings, b
 	if err != nil {
 		return nil, err
 	}
-	q := &PacketQueue[T]{mw: queue, clientTotalSent: make(map[clientid.ID]uint32)}
+	return newPacketQueue[T](queue, batchSize), nil
+}
+
+func newPacketQueue[T any](mw middleware.Middleware, batchSize int) *PacketQueue[T] {
+	q := &PacketQueue[T]{mw: mw, clientTotalSent: make(map[clientid.ID]uint32)}
 	q.batcher = NewBatcher(batchSize, func(_ string, packet external.Packet[T]) error { return q.Send(packet) })
-	return q, nil
+	return q
 }
 
 func (q *PacketQueue[T]) Send(packet external.Packet[T]) error {

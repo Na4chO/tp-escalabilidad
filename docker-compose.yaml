@@ -14,6 +14,7 @@ services:
       - MOM_PORT=5672
       - BATCH_SIZE=100
       - SERVER_ID=1
+      - METADATA_FILTER_COUNT=3
     ports:
       - "5678:5678"
     healthcheck:
@@ -37,6 +38,9 @@ services:
       - INSTANCE_ID=0
       - IMAGE_FETCHER_COUNT=2
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - metadata_filter_0_state:/state
 
   metadata_filter_1:
     build:
@@ -53,6 +57,9 @@ services:
       - INSTANCE_ID=1
       - IMAGE_FETCHER_COUNT=2
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - metadata_filter_1_state:/state
 
   metadata_filter_2:
     build:
@@ -69,6 +76,9 @@ services:
       - INSTANCE_ID=2
       - IMAGE_FETCHER_COUNT=2
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - metadata_filter_2_state:/state
 
   image_fetcher_0:
     build:
@@ -87,6 +97,9 @@ services:
       - PARTITION=0
       - DOWNLOAD_RATE_MBPS=25
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - image_fetcher_0_state:/state
 
   image_fetcher_1:
     build:
@@ -105,6 +118,9 @@ services:
       - PARTITION=1
       - DOWNLOAD_RATE_MBPS=25
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - image_fetcher_1_state:/state
 
   abstract_preprocessing_0:
     build:
@@ -122,6 +138,9 @@ services:
       - FREQUENCY_COLLECTOR_AMOUNT=3
       - AVERAGE_CALCULATOR_AMOUNT=3
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - abstract_preprocessing_0_state:/state
 
   abstract_preprocessing_1:
     build:
@@ -139,6 +158,9 @@ services:
       - FREQUENCY_COLLECTOR_AMOUNT=3
       - AVERAGE_CALCULATOR_AMOUNT=3
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - abstract_preprocessing_1_state:/state
 
   abstract_preprocessing_2:
     build:
@@ -156,6 +178,9 @@ services:
       - FREQUENCY_COLLECTOR_AMOUNT=3
       - AVERAGE_CALCULATOR_AMOUNT=3
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - abstract_preprocessing_2_state:/state
 
   frequency_collector_0:
     build:
@@ -173,6 +198,9 @@ services:
       - ID=0
       - TOP_AGGREGATOR_AMOUNT=3
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - frequency_collector_0_state:/state
 
   frequency_collector_1:
     build:
@@ -190,6 +218,9 @@ services:
       - ID=1
       - TOP_AGGREGATOR_AMOUNT=3
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - frequency_collector_1_state:/state
 
   frequency_collector_2:
     build:
@@ -207,6 +238,9 @@ services:
       - ID=2
       - TOP_AGGREGATOR_AMOUNT=3
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - frequency_collector_2_state:/state
 
   top_aggregator_0:
     build:
@@ -223,6 +257,9 @@ services:
       - TOP_SIZE=20
       - ID=0
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - top_aggregator_0_state:/state
 
   top_aggregator_1:
     build:
@@ -239,6 +276,9 @@ services:
       - TOP_SIZE=20
       - ID=1
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - top_aggregator_1_state:/state
 
   top_aggregator_2:
     build:
@@ -255,6 +295,9 @@ services:
       - TOP_SIZE=20
       - ID=2
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - top_aggregator_2_state:/state
 
   average_calculator_0:
     build:
@@ -270,6 +313,9 @@ services:
       - BATCH_SIZE=100
       - ID=0
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - average_calculator_0_state:/state
 
   average_calculator_1:
     build:
@@ -285,6 +331,9 @@ services:
       - BATCH_SIZE=100
       - ID=1
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - average_calculator_1_state:/state
 
   average_calculator_2:
     build:
@@ -300,6 +349,9 @@ services:
       - BATCH_SIZE=100
       - ID=2
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - average_calculator_2_state:/state
 
   abstract_word_counter_0:
     build:
@@ -315,6 +367,9 @@ services:
       - BATCH_SIZE=100
       - INSTANCE_ID=0
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - abstract_word_counter_0_state:/state
 
   abstract_word_counter_1:
     build:
@@ -330,6 +385,9 @@ services:
       - BATCH_SIZE=100
       - INSTANCE_ID=1
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - abstract_word_counter_1_state:/state
 
   abstract_word_counter_2:
     build:
@@ -345,6 +403,9 @@ services:
       - BATCH_SIZE=100
       - INSTANCE_ID=2
       - HEALTH_PORT=9000
+      - STATE_DIR=/state
+    volumes:
+      - abstract_word_counter_2_state:/state
 
   watchdog_0:
     build:
@@ -417,3 +478,25 @@ services:
     ports:
       - 5672:5672
       - 15672:15672
+
+volumes:
+  metadata_filter_0_state:
+  metadata_filter_1_state:
+  metadata_filter_2_state:
+  image_fetcher_0_state:
+  image_fetcher_1_state:
+  abstract_preprocessing_0_state:
+  abstract_preprocessing_1_state:
+  abstract_preprocessing_2_state:
+  frequency_collector_0_state:
+  frequency_collector_1_state:
+  frequency_collector_2_state:
+  top_aggregator_0_state:
+  top_aggregator_1_state:
+  top_aggregator_2_state:
+  average_calculator_0_state:
+  average_calculator_1_state:
+  average_calculator_2_state:
+  abstract_word_counter_0_state:
+  abstract_word_counter_1_state:
+  abstract_word_counter_2_state:

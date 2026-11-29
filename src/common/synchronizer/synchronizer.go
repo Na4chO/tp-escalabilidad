@@ -34,7 +34,7 @@ type Synchronizer struct {
 }
 
 func NewSynchronizer(instanceID string, exchangeName string, connSettings middleware.ConnSettings, onSynced SyncedCallback, onFinished FinishedCallback) (*Synchronizer, error) {
-	exchange, err := middleware.CreateExchangeMiddleware(exchangeName, []string{syncKey}, connSettings)
+	exchange, err := middleware.CreateExchangeMiddleware(exchangeName, "", []string{syncKey}, connSettings)
 	if err != nil {
 		return nil, fmt.Errorf("creating sync exchange: %w", err)
 	}

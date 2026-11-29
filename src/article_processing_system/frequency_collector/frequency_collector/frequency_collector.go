@@ -37,12 +37,12 @@ func NewFrequencyCollector(cfg *config.Config) (*FrequencyCollector, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
 	wordsKey := common.PartitionKey(common.ExchangeAbstractWords, cfg.ID)
-	wordsExchange, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractWords, []string{wordsKey}, connSettings)
+	wordsExchange, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractWords, "", []string{wordsKey}, connSettings)
 	if err != nil {
 		return nil, err
 	}
 
-	partialTopsExchange, err := middleware.CreateExchangeMiddleware(common.ExchangePartialTops, nil, connSettings)
+	partialTopsExchange, err := middleware.CreateExchangeMiddleware(common.ExchangePartialTops, "", nil, connSettings)
 	if err != nil {
 		wordsExchange.Close()
 		return nil, err

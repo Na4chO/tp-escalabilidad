@@ -28,12 +28,12 @@ type Calculator struct {
 func NewCalculator(cfg *config.Config) (*Calculator, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 	inputKey := common.PartitionKey(common.ExchangeAbstractsUntil2020, cfg.ID)
-	input, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractsUntil2020, []string{inputKey}, connSettings)
+	input, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractsUntil2020, "", []string{inputKey}, connSettings)
 	if err != nil {
 		return nil, fmt.Errorf("creating input exchange: %w", err)
 	}
 
-	averages, err := middleware.CreateExchangeMiddleware("averages", nil, connSettings)
+	averages, err := middleware.CreateExchangeMiddleware("averages", "", nil, connSettings)
 	if err != nil {
 		input.Close()
 		return nil, fmt.Errorf("creating averages exchange: %w", err)

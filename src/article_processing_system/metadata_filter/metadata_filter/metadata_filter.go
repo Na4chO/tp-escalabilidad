@@ -51,7 +51,7 @@ func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 		return nil, err
 	}
 
-	metadataQueue, err := common.NewPacketQueue[inner.Metadata]("metadata", connSettings, cfg.BatchSize)
+	metadataQueue, err := common.NewPartitionConsumer[inner.Metadata](common.ExchangeMetadata, cfg.Instance, connSettings, cfg.BatchSize)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +62,7 @@ func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 		return nil, err
 	}
 
-	imageCandidatesEx, err := middleware.CreateExchangeMiddleware(common.ExchangeImageCandidates, nil, connSettings)
+	imageCandidatesEx, err := middleware.CreateExchangeMiddleware(common.ExchangeImageCandidates, "", nil, connSettings)
 	if err != nil {
 		metadataQueue.Close()
 		resultQueue.Close()

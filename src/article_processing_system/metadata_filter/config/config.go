@@ -12,6 +12,7 @@ type Config struct {
 	MomHost           string
 	MomPort           int
 	InstanceID        string
+	Instance          int
 	ImageFetcherCount int
 	BatchSize         int
 	StateDir          string
@@ -29,8 +30,9 @@ func NewConfig() (*Config, error) {
 	}
 
 	instanceID := os.Getenv("INSTANCE_ID")
-	if instanceID == "" {
-		return nil, errors.New("INSTANCE_ID environment variable is required")
+	instance, err := strconv.Atoi(instanceID)
+	if err != nil {
+		return nil, errors.New("INSTANCE_ID environment variable is required and must be a number")
 	}
 
 	imageFetcherCount, err := strconv.Atoi(os.Getenv("IMAGE_FETCHER_COUNT"))
@@ -52,6 +54,7 @@ func NewConfig() (*Config, error) {
 		MomHost:           momHost,
 		MomPort:           momPort,
 		InstanceID:        instanceID,
+		Instance:          instance,
 		ImageFetcherCount: imageFetcherCount,
 		BatchSize:         batchSize,
 		StateDir:          stateDir,

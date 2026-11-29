@@ -51,7 +51,7 @@ func NewCounter(instanceID string, connSettings middleware.ConnSettings, batchSi
 		return nil, fmt.Errorf("creating synchronizer: %w", err)
 	}
 
-	averages, err := middleware.CreateExchangeMiddleware("averages", []string{"average"}, connSettings)
+	averages, err := middleware.CreateExchangeMiddleware("averages", "", []string{"average"}, connSettings)
 	if err != nil {
 		input.Close()
 		syncer.Close()

@@ -24,11 +24,11 @@ type Article struct {
 }
 
 type ArticleHandler struct {
-	metadataQueue *common.PacketQueue[inner.Metadata]
+	metadataQueue *common.PartitionedQueue[inner.Metadata]
 	abstractQueue *common.PacketQueue[inner.Abstract]
 }
 
-func NewArticleHandler(metadataQueue *common.PacketQueue[inner.Metadata], abstractQueue *common.PacketQueue[inner.Abstract]) *ArticleHandler {
+func NewArticleHandler(metadataQueue *common.PartitionedQueue[inner.Metadata], abstractQueue *common.PacketQueue[inner.Abstract]) *ArticleHandler {
 	return &ArticleHandler{metadataQueue, abstractQueue}
 }
 

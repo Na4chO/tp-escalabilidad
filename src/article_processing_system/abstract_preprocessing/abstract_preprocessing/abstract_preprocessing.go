@@ -45,13 +45,13 @@ func NewAbstractPreprocessing(cfg *config.Config) (*AbstractPreprocessing, error
 		return nil, err
 	}
 
-	wordsExchange, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractWords, nil, connSettings)
+	wordsExchange, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractWords, "", nil, connSettings)
 	if err != nil {
 		inputQueue.Close()
 		return nil, err
 	}
 
-	until2020, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractsUntil2020, nil, connSettings)
+	until2020, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractsUntil2020, "", nil, connSettings)
 	if err != nil {
 		inputQueue.Close()
 		wordsExchange.Close()

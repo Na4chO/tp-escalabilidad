@@ -17,7 +17,7 @@ type ExchangeMiddleware struct {
 	isConsuming atomic.Bool
 }
 
-func NewExchangeMiddleware(exchange string, keys []string, connectionSettings ConnSettings) (Router, error) {
+func NewExchangeMiddleware(exchange string, queueName string, keys []string, connectionSettings ConnSettings) (Router, error) {
 	conn, err := amqp.Dial(fmt.Sprintf("amqp://%s:%d", connectionSettings.Hostname, connectionSettings.Port))
 	if err != nil {
 		return nil, err
@@ -42,7 +42,17 @@ func NewExchangeMiddleware(exchange string, keys []string, connectionSettings Co
 		return nil, err
 	}
 
-	queue, err := anonymousQueueDeclare(channel)
+	em := &ExchangeMiddleware{conn: conn, channel: channel, exchange: exchange, topics: keys}
+	if len(keys) == 0 {
+		return em, nil
+	}
+
+	var queue amqp.Queue
+	if queueName == "" {
+		queue, err = anonymousQueueDeclare(channel)
+	} else {
+		queue, err = queueDeclare(queueName, channel)
+	}
 	if err != nil {
 		_ = conn.Close()
 		_ = channel.Close()
@@ -56,13 +66,8 @@ func NewExchangeMiddleware(exchange string, keys []string, connectionSettings Co
 		return nil, err
 	}
 
-	return &ExchangeMiddleware{
-		conn:     conn,
-		channel:  channel,
-		queue:    &queue,
-		exchange: exchange,
-		topics:   keys,
-	}, nil
+	em.queue = &queue
+	return em, nil
 }
 
 func (em *ExchangeMiddleware) StartConsuming(callbackFunc func(msg Message, ack func(), nack func())) error {
@@ -193,6 +198,9 @@ func (em *ExchangeMiddleware) publish(msg Message, topic string) error {
 }
 
 func (em *ExchangeMiddleware) consume() (<-chan amqp.Delivery, error) {
+	if em.queue == nil {
+		return nil, fmt.Errorf("%w: exchange %s has no keys to consume", ErrMessageMiddlewareMessage, em.exchange)
+	}
 	msgs, err := em.channel.Consume(
 		em.queue.Name,
 		em.consumerTag(),

@@ -4,7 +4,7 @@ const (
 	QueueAbstract              = "abstract"
 	ExchangeAbstractWords      = "abstractWords"
 	QueueAbstractsFrom2021     = "abstractsFrom2021"
-	QueueMetadata              = "metadata"
+	ExchangeMetadata           = "metadata"
 	ExchangePartialTops        = "partialTops"
 	QueueQueryResult           = "queryResult"
 	ExchangeAbstractsUntil2020 = "abstractsUntil2020"

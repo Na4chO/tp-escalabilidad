@@ -43,7 +43,7 @@ type ImageFetcher struct {
 func NewImageFetcher(cfg *config.Config) (*ImageFetcher, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
-	imageCandidatesEx, err := middleware.CreateExchangeMiddleware(common.ExchangeImageCandidates, []string{fmt.Sprintf("img-%d", cfg.Partition)}, connSettings)
+	imageCandidatesEx, err := middleware.CreateExchangeMiddleware(common.ExchangeImageCandidates, "", []string{fmt.Sprintf("img-%d", cfg.Partition)}, connSettings)
 	if err != nil {
 		return nil, err
 	}

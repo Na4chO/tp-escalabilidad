@@ -9,12 +9,13 @@ import (
 )
 
 type Config struct {
-	ServerID   string
-	ServerHost string
-	ServerPort string
-	MomHost    string
-	MomPort    int
-	BatchSize  int
+	ServerID            string
+	ServerHost          string
+	ServerPort          string
+	MomHost             string
+	MomPort             int
+	BatchSize           int
+	MetadataFilterCount int
 }
 
 func NewConfig() (*Config, error) {
@@ -47,12 +48,18 @@ func NewConfig() (*Config, error) {
 		return nil, err
 	}
 
+	metadataFilterCount, err := strconv.Atoi(os.Getenv("METADATA_FILTER_COUNT"))
+	if err != nil || metadataFilterCount < 1 {
+		return nil, errors.New("METADATA_FILTER_COUNT environment variable is required and must be a positive number")
+	}
+
 	return &Config{
-		ServerID:   serverID,
-		ServerHost: serverHost,
-		ServerPort: serverPort,
-		MomHost:    momHost,
-		MomPort:    momPort,
-		BatchSize:  batchSize,
+		ServerID:            serverID,
+		ServerHost:          serverHost,
+		ServerPort:          serverPort,
+		MomHost:             momHost,
+		MomPort:             momPort,
+		BatchSize:           batchSize,
+		MetadataFilterCount: metadataFilterCount,
 	}, nil
 }

@@ -32,7 +32,7 @@ type Server struct {
 	progress      map[clientid.ID]map[uint8]*queryProgress
 	registry      *clientregistry.ClientRegistry
 	handler       *articleHandler.ArticleHandler
-	metadataQueue *common.PacketQueue[inner.Metadata]
+	metadataQueue *common.PartitionedQueue[inner.Metadata]
 	abstractQueue *common.PacketQueue[inner.Abstract]
 	resultQueue   *common.PacketQueue[inner.QueryResult]
 	listener      net.Listener
@@ -47,7 +47,7 @@ func NewServer(cfg config.Config) (*Server, error) {
 		return nil, err
 	}
 
-	metadataQueue, err := common.NewPacketQueue[inner.Metadata](common.QueueMetadata, connSettings, cfg.BatchSize)
+	metadataQueue, err := common.NewPartitionedQueue[inner.Metadata](common.ExchangeMetadata, cfg.MetadataFilterCount, connSettings, cfg.BatchSize)
 	if err != nil {
 		resultsQueue.Close()
 		return nil, err

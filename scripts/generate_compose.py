@@ -75,7 +75,8 @@ def generate(args):
     node = [*MOM, f"BATCH_SIZE={args.batch_size}"]
     server = [
         service("server", "server",
-                ["SERVER_HOST=0.0.0.0", "SERVER_PORT=5678", *node, "SERVER_ID=1"],
+                ["SERVER_HOST=0.0.0.0", "SERVER_PORT=5678", *node, "SERVER_ID=1",
+                 f"METADATA_FILTER_COUNT={args.metadata_filter}"],
                 extra='\n    ports:\n      - "5678:5678"'
                       '\n    healthcheck:'
                       '\n      test: ["CMD-SHELL", "netstat -ltn | grep -q :5678"]'
