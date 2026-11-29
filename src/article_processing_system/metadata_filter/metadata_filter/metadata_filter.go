@@ -163,65 +163,80 @@ func (mf *MetadataFilter) closeMiddlewares() error {
 	)
 }
 
-func (mf *MetadataFilter) handleMetadataPacket(packet external.Packet[inner.Metadata], ack func(), nack func()) {
+func (mf *MetadataFilter) handleMetadataPacket(packet external.Packet[inner.Metadata], ack func(), _ func()) {
+	var err error
 	if packet.IsEof {
-		if err := mf.handleEOFPacket(packet); err != nil {
-			slog.Error("While handling EOF packet from Metadata Filter", "err", err)
-			nack()
-			return
-		}
-		ack()
-		return
+		err = mf.handleEOFPacket(packet)
+	} else {
+		err = mf.handleMetadata(packet.ClientID, packet.Items)
 	}
-
-	if err := mf.handleMetadata(packet.ClientID, packet.Items); err != nil {
-		slog.Error("While handling metadata", "err", err)
-		nack()
-		return
+	if err != nil {
+		// Ante cualquier error en el manejo en un paquete, se detiene el proceso y se espera a ser reanimado por el Watchdog. Revisar como solucionar esto con NACK
+		slog.Error("While handling packet, stopping", "client", packet.ClientID, "err", err)
+		os.Exit(1)
 	}
 	ack()
 }
 
-func (mf *MetadataFilter) handleMetadata(clientID clientid.ID, batch []inner.Metadata) (err error) {
-	defer func() { err = errors.Join(err, mf.markProcessed(clientID, uint32(len(batch)))) }()
+// handleMetadata publishes the outputs of the batch and persists its counts before it is acked
+func (mf *MetadataFilter) handleMetadata(clientID clientid.ID, batch []inner.Metadata) error {
+	batchCounts := counts{processed: uint32(len(batch))}
 	for _, metadata := range batch {
-		err = errors.Join(err, mf.filterMetadata(clientID, metadata))
+		result, image, err := mf.filterMetadata(clientID, metadata)
+		if err != nil {
+			return err
+		}
+		if result {
+			batchCounts.results++
+		}
+		if image {
+			batchCounts.images++
+		}
 	}
-	return err
+
+	if err := errors.Join(mf.resultQueue.Flush(clientID), mf.imageCandidates.Flush(clientID)); err != nil {
+		return err
+	}
+	if err := mf.store.Append(clientID.String(), batchCounts.encode()); err != nil {
+		return err
+	}
+	return mf.markProcessed(clientID, batchCounts.processed)
 }
 
-func (mf *MetadataFilter) filterMetadata(clientID clientid.ID, metadata inner.Metadata) error {
+func (mf *MetadataFilter) filterMetadata(clientID clientid.ID, metadata inner.Metadata) (bool, bool, error) {
 	date, ok := parseDateModified(metadata.DateModified)
 	if !ok {
 		slog.Warn("Invalid date modified", "date", metadata.DateModified)
-		return nil
+		return false, false, nil
 	}
 	if isAfter2020(date) {
-		return nil
+		return false, false, nil
 	}
-	if metadata.InLanguage == "en" {
-		result := inner.QueryResult{
+	result := metadata.InLanguage == "en"
+	if result {
+		queryResult := inner.QueryResult{
 			QueryType:    inner.QueryMetadata,
 			Url:          metadata.Url,
 			DateModified: date.Format(time.RFC3339),
 		}
-		if err := mf.resultQueue.SendData(clientID, result); err != nil {
-			return err
+		if err := mf.resultQueue.SendData(clientID, queryResult); err != nil {
+			return false, false, err
 		}
 		mf.resultsSync.Sent(clientID)
 	}
-	if hasBiographySection(metadata.Sections) {
+	image := hasBiographySection(metadata.Sections)
+	if image {
 		candidate := inner.ImageCandidateMetadata{
 			Url:      metadata.Url,
 			Name:     metadata.Name,
 			ImageUrl: metadata.ImageUrl,
 		}
 		if err := mf.imageCandidates.Add(clientID, imageKey(mf.imagePartition(metadata.ImageUrl)), candidate); err != nil {
-			return err
+			return false, false, err
 		}
 		mf.imageSync.Sent(clientID)
 	}
-	return nil
+	return result, image, nil
 }
 
 func (mf *MetadataFilter) handleEOFPacket(packet external.Packet[inner.Metadata]) error {

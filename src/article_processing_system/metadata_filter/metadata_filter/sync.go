@@ -111,7 +111,11 @@ func (mf *MetadataFilter) clearFinishedIfDone(clientID clientid.ID) {
 	defer mf.mu.Unlock()
 
 	targets := mf.finished[clientID]
-	if targets[syncResults] && targets[syncImages] {
-		delete(mf.finished, clientID)
+	if !targets[syncResults] || !targets[syncImages] {
+		return
+	}
+	delete(mf.finished, clientID)
+	if err := mf.store.Remove(clientID.String()); err != nil {
+		slog.Error("While removing client state", "client", clientID, "err", err)
 	}
 }
