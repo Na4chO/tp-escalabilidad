@@ -79,7 +79,7 @@ test:
 	COMPOSE_HTTP_TIMEOUT=300 docker compose up --build --remove-orphans --detach --wait; system=$$?; \
 	if [ $$system -ne 0 ]; then \
 		docker compose stop -t 5; \
-		docker compose down; \
+		docker compose down -v; \
 		exit 1; \
 	fi; \
 	docker compose logs --follow server & server_logs=$$!; \
@@ -87,7 +87,7 @@ test:
 	kill $$server_logs; \
 	$(VERIFY_CMD); verify=$$?; \
 	docker compose stop -t 5; \
-	docker compose down; \
+	docker compose down -v; \
 	if [ $$clients -eq 0 ]; then echo "Clients: OK"; else echo "Clients: FAIL"; fi; \
 	if [ $$verify -eq 0 ]; then echo "Verification: OK"; else echo "Verification: FAIL"; fi; \
 	[ $$clients -eq 0 ] && [ $$verify -eq 0 ]
@@ -95,7 +95,7 @@ test:
 
 down:
 	docker compose stop -t 5
-	docker compose down
+	docker compose down -v
 .PHONY: down
 
 logs:

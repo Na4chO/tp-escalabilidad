@@ -16,6 +16,8 @@ TOP_SIZE = 20
 MOM = ["MOM_HOST=rabbitmq", "MOM_PORT=5672"]
 # UDP port where every pipeline node answers the watchdogs' PINGs
 HEALTH_PORT = 9000
+# Where every pipeline node mounts its volume and keeps its state
+STATE_DIR = "/state"
 USER_AGENT = "SistemasDistribuidos-Grupo29/1.0 (https://github.com/Na4chO/tp-escalabilidad)"
 
 
@@ -35,8 +37,10 @@ def service(name, node, environment, extra=""):
 
 
 def replicas(node, amount, environment):
-    """environment(i) returns the variables of instance i."""
-    return [service(f"{node}_{i}", node, [*environment(i), f"HEALTH_PORT={HEALTH_PORT}"]) for i in range(amount)]
+    """environment(i) returns the variables of instance i. Every instance keeps its state in its own volume."""
+    return [service(f"{node}_{i}", node, [*environment(i), f"HEALTH_PORT={HEALTH_PORT}", f"STATE_DIR={STATE_DIR}"],
+                    extra=f"\n    volumes:\n      - {node}_{i}_state:{STATE_DIR}")
+            for i in range(amount)]
 
 
 def container_names(services):
@@ -97,7 +101,8 @@ def generate(args):
         *replicas("abstract_word_counter", args.word_counter, lambda i: [*node, f"INSTANCE_ID={i}"]),
     ]
     services = [*server, *pipeline, watchdog(container_names(pipeline)), RABBITMQ]
-    return "services:\n" + "\n".join(services)
+    volumes = [f"  {name}_state:" for name in container_names(pipeline)]
+    return "services:\n" + "\n".join(services) + "\nvolumes:\n" + "\n".join(volumes) + "\n"
 
 
 RABBITMQ = """  rabbitmq:
