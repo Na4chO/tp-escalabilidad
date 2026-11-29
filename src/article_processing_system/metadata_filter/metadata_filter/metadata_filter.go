@@ -39,6 +39,7 @@ type MetadataFilter struct {
 	imageSync         *synchronizer.Synchronizer
 	mu                sync.Mutex
 	finished          map[clientid.ID]map[syncTarget]bool
+	lastSeen          map[clientid.ID]map[string]uint64
 	imgFetcherCount   int
 	store             *persistence.Store
 }
@@ -75,6 +76,7 @@ func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 		imageCandidates:   common.NewBatcher(cfg.BatchSize, common.ExchangeSender[inner.ImageCandidateMetadata](imageCandidatesEx)),
 		resultQueue:       resultQueue,
 		finished:          make(map[clientid.ID]map[syncTarget]bool),
+		lastSeen:          map[clientid.ID]map[string]uint64{},
 		imgFetcherCount:   cfg.ImageFetcherCount,
 		store:             store,
 	}
@@ -168,7 +170,7 @@ func (mf *MetadataFilter) handleMetadataPacket(packet external.Packet[inner.Meta
 	if packet.IsEof {
 		err = mf.handleEOFPacket(packet)
 	} else {
-		err = mf.handleMetadata(packet.ClientID, packet.Items)
+		err = mf.handleMetadata(packet)
 	}
 	if err != nil {
 		// Ante cualquier error en el manejo en un paquete, se detiene el proceso y se espera a ser reanimado por el Watchdog. Revisar como solucionar esto con NACK
@@ -178,10 +180,15 @@ func (mf *MetadataFilter) handleMetadataPacket(packet external.Packet[inner.Meta
 	ack()
 }
 
-// handleMetadata publishes the outputs of the batch and persists its counts before it is acked
-func (mf *MetadataFilter) handleMetadata(clientID clientid.ID, batch []inner.Metadata) error {
-	batchCounts := counts{processed: uint32(len(batch))}
-	for _, metadata := range batch {
+func (mf *MetadataFilter) handleMetadata(packet external.Packet[inner.Metadata]) error {
+	clientID := packet.ClientID
+	if mf.seen(clientID, packet.Sender, packet.Seq) {
+		slog.Info("Discarding duplicated batch", "client", clientID, "sender", packet.Sender, "seq", packet.Seq)
+		return nil
+	}
+
+	batchCounts := counts{processed: uint32(len(packet.Items))}
+	for _, metadata := range packet.Items {
 		result, image, err := mf.filterMetadata(clientID, metadata)
 		if err != nil {
 			return err
@@ -197,9 +204,11 @@ func (mf *MetadataFilter) handleMetadata(clientID clientid.ID, batch []inner.Met
 	if err := errors.Join(mf.resultQueue.Flush(clientID), mf.imageCandidates.Flush(clientID)); err != nil {
 		return err
 	}
-	if err := mf.store.Append(clientID.String(), batchCounts.encode()); err != nil {
+	batch := record{sender: packet.Sender, seq: packet.Seq, counts: batchCounts}
+	if err := mf.store.Append(clientID.String(), batch.encode()); err != nil {
 		return err
 	}
+	mf.markSeen(clientID, packet.Sender, packet.Seq)
 	return mf.markProcessed(clientID, batchCounts.processed)
 }
 

@@ -26,6 +26,22 @@ func decodeCounts(data []byte) (counts, error) {
 	return c, err
 }
 
+type record struct {
+	sender string
+	seq    uint64
+	counts counts
+}
+
+func (r record) encode() []byte {
+	return fmt.Appendf(nil, "%s %d %s", r.sender, r.seq, r.counts.encode())
+}
+
+func decodeRecord(data []byte) (record, error) {
+	var r record
+	_, err := fmt.Sscanf(string(data), "%s %d %d %d %d", &r.sender, &r.seq, &r.counts.processed, &r.counts.results, &r.counts.images)
+	return r, err
+}
+
 func (mf *MetadataFilter) recover() error {
 	clients, err := mf.store.Clients()
 	if err != nil {
@@ -45,14 +61,15 @@ func (mf *MetadataFilter) recover() error {
 		if err != nil {
 			return fmt.Errorf("snapshot of client %s: %w", name, err)
 		}
-		for _, record := range records {
-			batch, err := decodeCounts(record)
+		for _, data := range records {
+			batch, err := decodeRecord(data)
 			if err != nil {
 				return fmt.Errorf("WAL of client %s: %w", name, err)
 			}
-			total.processed += batch.processed
-			total.results += batch.results
-			total.images += batch.images
+			total.processed += batch.counts.processed
+			total.results += batch.counts.results
+			total.images += batch.counts.images
+			mf.markSeen(clientID, batch.sender, batch.seq)
 		}
 
 		mf.resultsSync.Restore(clientID, total.processed, total.results)
@@ -61,4 +78,19 @@ func (mf *MetadataFilter) recover() error {
 			"results", total.results, "images", total.images, "wal_records", len(records))
 	}
 	return nil
+}
+
+func (mf *MetadataFilter) seen(clientID clientid.ID, sender string, seq uint64) bool {
+	mf.mu.Lock()
+	defer mf.mu.Unlock()
+	return seq <= mf.lastSeen[clientID][sender]
+}
+
+func (mf *MetadataFilter) markSeen(clientID clientid.ID, sender string, seq uint64) {
+	mf.mu.Lock()
+	defer mf.mu.Unlock()
+	if mf.lastSeen[clientID] == nil {
+		mf.lastSeen[clientID] = map[string]uint64{}
+	}
+	mf.lastSeen[clientID][sender] = max(mf.lastSeen[clientID][sender], seq)
 }

@@ -115,6 +115,7 @@ func (mf *MetadataFilter) clearFinishedIfDone(clientID clientid.ID) {
 		return
 	}
 	delete(mf.finished, clientID)
+	delete(mf.lastSeen, clientID)
 	if err := mf.store.Remove(clientID.String()); err != nil {
 		slog.Error("While removing client state", "client", clientID, "err", err)
 	}

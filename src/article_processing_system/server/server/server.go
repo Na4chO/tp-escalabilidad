@@ -47,7 +47,7 @@ func NewServer(cfg config.Config) (*Server, error) {
 		return nil, err
 	}
 
-	metadataQueue, err := common.NewPartitionedQueue[inner.Metadata](common.ExchangeMetadata, cfg.MetadataFilterCount, connSettings, cfg.BatchSize)
+	metadataQueue, err := common.NewPartitionedQueue[inner.Metadata](common.ExchangeMetadata, "server_"+cfg.ServerID, cfg.MetadataFilterCount, connSettings, cfg.BatchSize)
 	if err != nil {
 		resultsQueue.Close()
 		return nil, err
