@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 )
 
@@ -13,7 +14,7 @@ type Config struct {
 	ImageCacheSize   int
 	Partition        int
 	DownloadRateMbps float64
-	StateDir         string
+	SyncStateDir     string
 	Instances        int
 }
 
@@ -59,7 +60,7 @@ func NewConfig() (*Config, error) {
 	}
 
 	return &Config{
-		StateDir:         stateDir,
+		SyncStateDir:     filepath.Join(stateDir, "sync"),
 		Instances:        instances,
 		MomHost:          momHost,
 		MomPort:          momPort,

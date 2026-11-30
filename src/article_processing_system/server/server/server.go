@@ -27,9 +27,15 @@ type queryProgress struct {
 	eof      bool
 }
 
+type resultID struct {
+	seq  uint64
+	part uint32
+}
+
 type Server struct {
 	id            string
 	progress      map[clientid.ID]map[uint8]*queryProgress
+	lastSeen      map[clientid.ID]map[string]resultID
 	registry      *clientregistry.ClientRegistry
 	handler       *articleHandler.ArticleHandler
 	metadataQueue *common.PartitionedQueue[inner.Metadata]
@@ -71,6 +77,7 @@ func NewServer(cfg config.Config) (*Server, error) {
 	sv := &Server{
 		id:            cfg.ServerID,
 		progress:      map[clientid.ID]map[uint8]*queryProgress{},
+		lastSeen:      map[clientid.ID]map[string]resultID{},
 		registry:      clientregistry.NewClientRegistry(),
 		handler:       handler,
 		metadataQueue: metadataQueue,
@@ -195,6 +202,11 @@ func (s *Server) handleClientResponse(packet external.Packet[inner.QueryResult],
 		nack()
 		return
 	}
+	if s.repeated(packet) {
+		slog.Info("Discarding repeated results", "client", packet.ClientID, "sender", packet.Sender, "seq", packet.Seq, "part", packet.Part)
+		ack()
+		return
+	}
 
 	if packet.IsEof {
 		query := s.queryProgress(packet.ClientID, packet.Payload.QueryType)
@@ -212,6 +224,7 @@ func (s *Server) handleClientResponse(packet external.Packet[inner.QueryResult],
 		}
 		s.queryProgress(packet.ClientID, result.QueryType).received++
 	}
+	s.markSeen(packet)
 
 	if s.allQueriesDone(packet.ClientID) {
 		slog.Info("All queries finished", "client", packet.ClientID)
@@ -252,9 +265,28 @@ func (s *Server) allQueriesDone(clientID clientid.ID) bool {
 	return true
 }
 
+func (s *Server) repeated(packet external.Packet[inner.QueryResult]) bool {
+	if packet.Seq == 0 {
+		return false
+	}
+	last, ok := s.lastSeen[packet.ClientID][packet.Sender]
+	return ok && (packet.Seq < last.seq || packet.Seq == last.seq && packet.Part <= last.part)
+}
+
+func (s *Server) markSeen(packet external.Packet[inner.QueryResult]) {
+	if packet.Seq == 0 {
+		return
+	}
+	if s.lastSeen[packet.ClientID] == nil {
+		s.lastSeen[packet.ClientID] = map[string]resultID{}
+	}
+	s.lastSeen[packet.ClientID][packet.Sender] = resultID{seq: packet.Seq, part: packet.Part}
+}
+
 func (s *Server) finishClient(clientID clientid.ID, client clientregistry.ClientState) {
 	s.registry.Remove(clientID)
 	delete(s.progress, clientID)
+	delete(s.lastSeen, clientID)
 	if err := client.Conn.Close(); err != nil {
 		slog.Error("Closing connection", "err", err)
 	}

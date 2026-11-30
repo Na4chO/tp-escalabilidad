@@ -17,10 +17,23 @@ type Batcher[T any] struct {
 	send    func(key string, packet external.Packet[T]) error
 	mu      sync.Mutex
 	pending map[clientid.ID]map[string][]T
+	tags    map[clientid.ID]*batchTag
+}
+
+type batchTag struct {
+	sender string
+	seq    uint64
+	parts  map[string]uint32
 }
 
 func NewBatcher[T any](size int, send func(key string, packet external.Packet[T]) error) *Batcher[T] {
-	return &Batcher[T]{size: max(size, 1), send: send, pending: map[clientid.ID]map[string][]T{}}
+	return &Batcher[T]{size: max(size, 1), send: send, pending: map[clientid.ID]map[string][]T{}, tags: map[clientid.ID]*batchTag{}}
+}
+
+func (b *Batcher[T]) StartBatch(clientID clientid.ID, sender string, seq uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.tags[clientID] = &batchTag{sender: sender, seq: seq, parts: map[string]uint32{}}
 }
 
 func (b *Batcher[T]) Add(clientID clientid.ID, key string, item T) error {
@@ -49,6 +62,10 @@ func (b *Batcher[T]) Flush(clientID clientid.ID) error {
 	for key, items := range batches {
 		err = errors.Join(err, b.sendBatch(clientID, key, items))
 	}
+
+	b.mu.Lock()
+	delete(b.tags, clientID)
+	b.mu.Unlock()
 	return err
 }
 
@@ -56,7 +73,16 @@ func (b *Batcher[T]) sendBatch(clientID clientid.ID, key string, items []T) erro
 	if len(items) == 0 {
 		return nil
 	}
-	return b.send(key, external.Packet[T]{ClientID: clientID, Count: uint32(len(items)), Items: items})
+	packet := external.Packet[T]{ClientID: clientID, Count: uint32(len(items)), Items: items}
+	b.mu.Lock()
+	if tag := b.tags[clientID]; tag != nil {
+		packet.Sender = tag.sender
+		packet.Seq = tag.seq
+		packet.Part = tag.parts[key]
+		tag.parts[key]++
+	}
+	b.mu.Unlock()
+	return b.send(key, packet)
 }
 
 func ExchangeSender[T any](exchange middleware.Router) func(key string, packet external.Packet[T]) error {

@@ -33,7 +33,7 @@ type Counter struct {
 	pending map[clientid.ID]*pending
 }
 
-func NewCounter(instanceID string, instances int, stateDir string, connSettings middleware.ConnSettings, batchSize int) (*Counter, error) {
+func NewCounter(instanceID string, instances int, syncStateDir string, connSettings middleware.ConnSettings, batchSize int) (*Counter, error) {
 	if err := os.MkdirAll(countsDir, 0o755); err != nil {
 		return nil, fmt.Errorf("creating counts directory: %w", err)
 	}
@@ -45,7 +45,7 @@ func NewCounter(instanceID string, instances int, stateDir string, connSettings 
 		return nil, fmt.Errorf("creating input queue: %w", err)
 	}
 
-	syncer, err := synchronizer.NewSynchronizer(instanceID, instances, "abstract_word_counter_sync", stateDir, connSettings, c.onSynced, c.onFinished)
+	syncer, err := synchronizer.NewSynchronizer(instanceID, instances, "abstract_word_counter_sync", syncStateDir, connSettings, c.onSynced, c.onFinished)
 	if err != nil {
 		input.Close()
 		return nil, fmt.Errorf("creating synchronizer: %w", err)

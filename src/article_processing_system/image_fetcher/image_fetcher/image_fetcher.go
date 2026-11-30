@@ -63,7 +63,7 @@ func NewImageFetcher(cfg *config.Config) (*ImageFetcher, error) {
 		httpClient:        &http.Client{Timeout: 30 * time.Second},
 	}
 
-	f.synchronizer, err = synchronizer.NewSynchronizer(strconv.Itoa(cfg.Partition), cfg.Instances, syncExchange, cfg.StateDir, connSettings, f.onSynced, f.onFinished)
+	f.synchronizer, err = synchronizer.NewSynchronizer(strconv.Itoa(cfg.Partition), cfg.Instances, syncExchange, cfg.SyncStateDir, connSettings, f.onSynced, f.onFinished)
 	if err != nil {
 		imageCandidatesEx.Close()
 		resultQueue.Close()

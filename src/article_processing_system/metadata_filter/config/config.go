@@ -3,20 +3,23 @@ package config
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 
 	"github.com/Na4chO/tp-escalabilidad/common"
 )
 
 type Config struct {
-	MomHost           string
-	MomPort           int
-	InstanceID        string
-	Instance          int
-	Instances         int
-	ImageFetcherCount int
-	BatchSize         int
-	StateDir          string
+	MomHost             string
+	MomPort             int
+	InstanceID          string
+	Instance            int
+	Instances           int
+	ImageFetcherCount   int
+	BatchSize           int
+	ClientsStateDir     string
+	ResultsSyncStateDir string
+	ImagesSyncStateDir  string
 }
 
 func NewConfig() (*Config, error) {
@@ -57,13 +60,15 @@ func NewConfig() (*Config, error) {
 	}
 
 	return &Config{
-		MomHost:           momHost,
-		MomPort:           momPort,
-		InstanceID:        instanceID,
-		Instance:          instance,
-		Instances:         instances,
-		ImageFetcherCount: imageFetcherCount,
-		BatchSize:         batchSize,
-		StateDir:          stateDir,
+		MomHost:             momHost,
+		MomPort:             momPort,
+		InstanceID:          instanceID,
+		Instance:            instance,
+		Instances:           instances,
+		ImageFetcherCount:   imageFetcherCount,
+		BatchSize:           batchSize,
+		ClientsStateDir:     filepath.Join(stateDir, "clients"),
+		ResultsSyncStateDir: filepath.Join(stateDir, "results_sync"),
+		ImagesSyncStateDir:  filepath.Join(stateDir, "images_sync"),
 	}, nil
 }

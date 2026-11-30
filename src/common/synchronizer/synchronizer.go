@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strconv"
 	"sync"
 
@@ -38,7 +37,7 @@ type Synchronizer struct {
 
 func NewSynchronizer(instanceID string, instances int, exchangeName string, stateDir string, connSettings middleware.ConnSettings,
 	onSynced SyncedCallback, onFinished FinishedCallback) (*Synchronizer, error) {
-	store, err := persistence.NewStore(filepath.Join(stateDir, exchangeName))
+	store, err := persistence.NewStore(stateDir)
 	if err != nil {
 		return nil, err
 	}

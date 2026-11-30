@@ -3,17 +3,19 @@ package config
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 )
 
 type Config struct {
-	TopSize             int
-	ID                  int
-	TopAggregatorAmount int
-	MomHost             string
-	MomPort             int
-	StateDir            string
-	Instances           int
+	TopSize                 int
+	ID                      int
+	TopAggregatorAmount     int
+	MomHost                 string
+	MomPort                 int
+	PartialTopsSyncStateDir string
+	ResultsSyncStateDir     string
+	Instances               int
 }
 
 func NewConfig() (*Config, error) {
@@ -56,12 +58,13 @@ func NewConfig() (*Config, error) {
 	}
 
 	return &Config{
-		TopSize:             topSize,
-		ID:                  id,
-		TopAggregatorAmount: topAggregatorAmount,
-		MomHost:             momHost,
-		MomPort:             momPort,
-		StateDir:            stateDir,
-		Instances:           instances,
+		TopSize:                 topSize,
+		ID:                      id,
+		TopAggregatorAmount:     topAggregatorAmount,
+		MomHost:                 momHost,
+		MomPort:                 momPort,
+		PartialTopsSyncStateDir: filepath.Join(stateDir, "partial_tops_sync"),
+		ResultsSyncStateDir:     filepath.Join(stateDir, "results_sync"),
+		Instances:               instances,
 	}, nil
 }

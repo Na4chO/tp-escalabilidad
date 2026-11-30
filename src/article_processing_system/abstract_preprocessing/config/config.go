@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 
 	"github.com/Na4chO/tp-escalabilidad/common"
@@ -15,7 +16,9 @@ type Config struct {
 	FrequencyCollectorAmount int
 	AverageCalculatorAmount  int
 	BatchSize                int
-	StateDir                 string
+	WordsSyncStateDir        string
+	From2021SyncStateDir     string
+	Until2020SyncStateDir    string
 	Instances                int
 }
 
@@ -67,7 +70,9 @@ func NewConfig() (*Config, error) {
 		FrequencyCollectorAmount: frequencyCollectorAmount,
 		AverageCalculatorAmount:  averageCalculatorAmount,
 		BatchSize:                batchSize,
-		StateDir:                 stateDir,
+		WordsSyncStateDir:        filepath.Join(stateDir, "words_sync"),
+		From2021SyncStateDir:     filepath.Join(stateDir, "from_2021_sync"),
+		Until2020SyncStateDir:    filepath.Join(stateDir, "until_2020_sync"),
 		Instances:                instances,
 	}, nil
 }

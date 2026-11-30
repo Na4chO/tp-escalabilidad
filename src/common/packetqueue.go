@@ -48,6 +48,10 @@ func (q *PacketQueue[T]) SendData(clientID clientid.ID, item T) error {
 	return nil
 }
 
+func (q *PacketQueue[T]) StartBatch(clientID clientid.ID, sender string, seq uint64) {
+	q.batcher.StartBatch(clientID, sender, seq)
+}
+
 func (q *PacketQueue[T]) Flush(clientID clientid.ID) error {
 	return q.batcher.Flush(clientID)
 }

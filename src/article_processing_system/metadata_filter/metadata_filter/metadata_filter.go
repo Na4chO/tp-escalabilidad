@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,9 +25,6 @@ import (
 	"github.com/Na4chO/tp-escalabilidad/common/synchronizer"
 )
 
-// The batches of every client are kept in this directory of the state, and the synchronizers in their own ones
-const batchesDir = "batches"
-
 type sectionInfo struct {
 	Name string `json:"name"`
 }
@@ -45,13 +41,14 @@ type MetadataFilter struct {
 	finished          map[clientid.ID]map[syncTarget]bool
 	lastSeen          map[clientid.ID]map[string]uint64
 	imgFetcherCount   int
+	sender            string
 	store             *persistence.Store
 }
 
 func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
-	store, err := persistence.NewStore(filepath.Join(cfg.StateDir, batchesDir))
+	store, err := persistence.NewStore(cfg.ClientsStateDir)
 	if err != nil {
 		return nil, err
 	}
@@ -81,17 +78,18 @@ func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 		resultQueue:       resultQueue,
 		finished:          make(map[clientid.ID]map[syncTarget]bool),
 		lastSeen:          map[clientid.ID]map[string]uint64{},
+		sender:            "metadata_filter_" + cfg.InstanceID,
 		imgFetcherCount:   cfg.ImageFetcherCount,
 		store:             store,
 	}
 	mf.running.Store(true)
 
-	mf.resultsSync, err = mf.createSynchronizer(cfg, resultsSyncExchange, syncResults, connSettings)
+	mf.resultsSync, err = mf.createSynchronizer(cfg, resultsSyncExchange, cfg.ResultsSyncStateDir, syncResults, connSettings)
 	if err != nil {
 		mf.closeMiddlewares()
 		return nil, err
 	}
-	mf.imageSync, err = mf.createSynchronizer(cfg, imageSyncExchange, syncImages, connSettings)
+	mf.imageSync, err = mf.createSynchronizer(cfg, imageSyncExchange, cfg.ImagesSyncStateDir, syncImages, connSettings)
 	if err != nil {
 		mf.closeMiddlewares()
 		mf.resultsSync.Close()
@@ -105,12 +103,12 @@ func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 	return mf, nil
 }
 
-func (mf *MetadataFilter) createSynchronizer(cfg *config.Config, exchangeName string, target syncTarget, connSettings middleware.ConnSettings) (*synchronizer.Synchronizer, error) {
+func (mf *MetadataFilter) createSynchronizer(cfg *config.Config, exchangeName string, stateDir string, target syncTarget, connSettings middleware.ConnSettings) (*synchronizer.Synchronizer, error) {
 	return synchronizer.NewSynchronizer(
 		cfg.InstanceID,
 		cfg.Instances,
 		exchangeName,
-		cfg.StateDir,
+		stateDir,
 		connSettings,
 		func(clientID clientid.ID) { mf.onSynced(clientID, target) },
 		func(clientID clientid.ID, total uint32) error { return mf.onFinished(clientID, target, total) },
@@ -192,6 +190,9 @@ func (mf *MetadataFilter) handleMetadata(packet external.Packet[inner.Metadata])
 		slog.Info("Discarding duplicated batch", "client", clientID, "sender", packet.Sender, "seq", packet.Seq)
 		return nil
 	}
+
+	mf.resultQueue.StartBatch(clientID, mf.sender, packet.Seq)
+	mf.imageCandidates.StartBatch(clientID, mf.sender, packet.Seq)
 
 	batchCounts := counts{processed: uint32(len(packet.Items))}
 	for _, metadata := range packet.Items {

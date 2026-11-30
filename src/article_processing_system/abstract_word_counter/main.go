@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 
@@ -17,7 +18,7 @@ import (
 type config struct {
 	instanceID   string
 	instances    int
-	stateDir     string
+	syncStateDir string
 	connSettings middleware.ConnSettings
 }
 
@@ -50,7 +51,7 @@ func loadConfig() (config, error) {
 	return config{
 		instanceID:   instanceID,
 		instances:    instances,
-		stateDir:     stateDir,
+		syncStateDir: filepath.Join(stateDir, "sync"),
 		connSettings: middleware.ConnSettings{Hostname: momHost, Port: momPort},
 	}, nil
 }
@@ -75,7 +76,7 @@ func run() int {
 		return 1
 	}
 
-	wordCounter, err := counter.NewCounter(cfg.instanceID, cfg.instances, cfg.stateDir, cfg.connSettings, batchSize)
+	wordCounter, err := counter.NewCounter(cfg.instanceID, cfg.instances, cfg.syncStateDir, cfg.connSettings, batchSize)
 	if err != nil {
 		slog.Error("While initializing abstract word counter", "err", err)
 		return 1
