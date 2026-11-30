@@ -89,7 +89,7 @@ func (fc *FrequencyCollector) flushPartialTop(clientID clientid.ID) {
 	}
 }
 
-func (fc *FrequencyCollector) onFinished(clientID clientid.ID, target syncTarget, total uint32) {
+func (fc *FrequencyCollector) onFinished(clientID clientid.ID, target syncTarget, total uint32) error {
 	var err error
 	switch target {
 	case syncPartialTops:
@@ -110,11 +110,11 @@ func (fc *FrequencyCollector) onFinished(clientID clientid.ID, target syncTarget
 	}
 
 	if err != nil {
-		slog.Error("While sending output EOF", "client", clientID, "output", target, "total", total, "err", err)
-		return
+		return fmt.Errorf("sending %s EOF: %w", target, err)
 	}
 
 	slog.Info("Client output finished", "client", clientID, "output", target, "total", total)
+	return nil
 }
 
 func (fc *FrequencyCollector) sendPartialTop(clientID clientid.ID, packet external.Packet[inner.PartialTop]) error {

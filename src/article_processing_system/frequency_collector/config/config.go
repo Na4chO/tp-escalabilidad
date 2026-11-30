@@ -12,6 +12,8 @@ type Config struct {
 	TopAggregatorAmount int
 	MomHost             string
 	MomPort             int
+	StateDir            string
+	Instances           int
 }
 
 func NewConfig() (*Config, error) {
@@ -43,11 +45,23 @@ func NewConfig() (*Config, error) {
 		return nil, errors.New("MOM_HOST environment variable is required")
 	}
 
+	stateDir := os.Getenv("STATE_DIR")
+	if stateDir == "" {
+		return nil, errors.New("STATE_DIR environment variable is required")
+	}
+
+	instances, err := strconv.Atoi(os.Getenv("INSTANCES"))
+	if err != nil || instances < 1 {
+		return nil, errors.New("INSTANCES environment variable is required and must be a positive number")
+	}
+
 	return &Config{
 		TopSize:             topSize,
 		ID:                  id,
 		TopAggregatorAmount: topAggregatorAmount,
 		MomHost:             momHost,
 		MomPort:             momPort,
+		StateDir:            stateDir,
+		Instances:           instances,
 	}, nil
 }

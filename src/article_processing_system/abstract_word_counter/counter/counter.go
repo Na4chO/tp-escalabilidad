@@ -33,7 +33,7 @@ type Counter struct {
 	pending map[clientid.ID]*pending
 }
 
-func NewCounter(instanceID string, connSettings middleware.ConnSettings, batchSize int) (*Counter, error) {
+func NewCounter(instanceID string, instances int, stateDir string, connSettings middleware.ConnSettings, batchSize int) (*Counter, error) {
 	if err := os.MkdirAll(countsDir, 0o755); err != nil {
 		return nil, fmt.Errorf("creating counts directory: %w", err)
 	}
@@ -45,7 +45,7 @@ func NewCounter(instanceID string, connSettings middleware.ConnSettings, batchSi
 		return nil, fmt.Errorf("creating input queue: %w", err)
 	}
 
-	syncer, err := synchronizer.NewSynchronizer(instanceID, "abstract_word_counter_sync", connSettings, c.onSynced, c.onFinished)
+	syncer, err := synchronizer.NewSynchronizer(instanceID, instances, "abstract_word_counter_sync", stateDir, connSettings, c.onSynced, c.onFinished)
 	if err != nil {
 		input.Close()
 		return nil, fmt.Errorf("creating synchronizer: %w", err)
@@ -148,7 +148,7 @@ func (c *Counter) onSynced(clientID clientid.ID) {
 	c.filterIfReady(clientID, func(p *pending) { p.synced = true })
 }
 
-func (c *Counter) onFinished(clientID clientid.ID, total uint32) {
+func (c *Counter) onFinished(clientID clientid.ID, total uint32) error {
 	err := c.results.Send(external.Packet[inner.QueryResult]{
 		ClientID: clientID,
 		IsEof:    true,
@@ -156,10 +156,10 @@ func (c *Counter) onFinished(clientID clientid.ID, total uint32) {
 		Payload:  inner.QueryResult{QueryType: inner.QueryAbstractAboveAverage},
 	})
 	if err != nil {
-		slog.Error("While sending results EOF", "client", clientID, "err", err)
-		return
+		return fmt.Errorf("sending results EOF: %w", err)
 	}
 	slog.Info("Client finished", "client", clientID, "total", total)
+	return nil
 }
 
 func (c *Counter) filterIfReady(clientID clientid.ID, update func(*pending)) {

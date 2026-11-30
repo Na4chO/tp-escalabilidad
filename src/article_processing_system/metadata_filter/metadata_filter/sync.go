@@ -65,7 +65,7 @@ func (mf *MetadataFilter) onSynced(clientID clientid.ID, target syncTarget) {
 	mf.clearFinishedIfDone(clientID)
 }
 
-func (mf *MetadataFilter) onFinished(clientID clientid.ID, target syncTarget, total uint32) {
+func (mf *MetadataFilter) onFinished(clientID clientid.ID, target syncTarget, total uint32) error {
 	var err error
 	switch target {
 	case syncImages:
@@ -82,11 +82,11 @@ func (mf *MetadataFilter) onFinished(clientID clientid.ID, target syncTarget, to
 	}
 
 	if err != nil {
-		slog.Error("While sending output EOF", "client", clientID, "output", target, "total", total, "err", err)
-		return
+		return fmt.Errorf("sending %s EOF: %w", target, err)
 	}
 
 	slog.Info("Client output finished", "client", clientID, "output", target, "total", total)
+	return nil
 }
 
 func (mf *MetadataFilter) markFinished(clientID clientid.ID, target syncTarget) bool {

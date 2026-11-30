@@ -63,7 +63,7 @@ func NewImageFetcher(cfg *config.Config) (*ImageFetcher, error) {
 		httpClient:        &http.Client{Timeout: 30 * time.Second},
 	}
 
-	f.synchronizer, err = synchronizer.NewSynchronizer(strconv.Itoa(cfg.Partition), syncExchange, connSettings, f.onSynced, f.onFinished)
+	f.synchronizer, err = synchronizer.NewSynchronizer(strconv.Itoa(cfg.Partition), cfg.Instances, syncExchange, cfg.StateDir, connSettings, f.onSynced, f.onFinished)
 	if err != nil {
 		imageCandidatesEx.Close()
 		resultQueue.Close()
@@ -186,7 +186,7 @@ func (f *ImageFetcher) onSynced(clientID clientid.ID) {
 	}
 }
 
-func (f *ImageFetcher) onFinished(clientID clientid.ID, total uint32) {
+func (f *ImageFetcher) onFinished(clientID clientid.ID, total uint32) error {
 	err := f.resultQueue.Send(external.Packet[inner.QueryResult]{
 		ClientID: clientID,
 		IsEof:    true,
@@ -194,10 +194,10 @@ func (f *ImageFetcher) onFinished(clientID clientid.ID, total uint32) {
 		Payload:  inner.QueryResult{QueryType: inner.QueryImage},
 	})
 	if err != nil {
-		slog.Error("While sending results EOF", "client", clientID, "err", err)
-		return
+		return fmt.Errorf("sending results EOF: %w", err)
 	}
 	slog.Info("Client finished", "client", clientID, "total", total)
+	return nil
 }
 
 func (f *ImageFetcher) fetchImage(url string) ([]byte, error) {

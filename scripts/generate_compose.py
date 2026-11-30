@@ -38,7 +38,8 @@ def service(name, node, environment, extra=""):
 
 def replicas(node, amount, environment):
     """environment(i) returns the variables of instance i. Every instance keeps its state in its own volume."""
-    return [service(f"{node}_{i}", node, [*environment(i), f"HEALTH_PORT={HEALTH_PORT}", f"STATE_DIR={STATE_DIR}"],
+    return [service(f"{node}_{i}", node, [*environment(i), f"HEALTH_PORT={HEALTH_PORT}", f"STATE_DIR={STATE_DIR}",
+                                          f"INSTANCES={amount}"],
                     extra=f"\n    volumes:\n      - {node}_{i}_state:{STATE_DIR}")
             for i in range(amount)]
 

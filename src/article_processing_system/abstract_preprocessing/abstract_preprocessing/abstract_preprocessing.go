@@ -78,19 +78,19 @@ func NewAbstractPreprocessing(cfg *config.Config) (*AbstractPreprocessing, error
 		finished:                 make(map[clientid.ID]map[syncTarget]bool),
 	}
 
-	p.wordsSync, err = p.createSynchronizer(cfg.InstanceID, wordsSyncExchange, syncWords, connSettings)
+	p.wordsSync, err = p.createSynchronizer(cfg, wordsSyncExchange, syncWords, connSettings)
 	if err != nil {
 		_ = p.Close()
 		return nil, fmt.Errorf("creating words synchronizer: %w", err)
 	}
 
-	p.from2021Sync, err = p.createSynchronizer(cfg.InstanceID, from2021SyncExchange, syncFrom2021, connSettings)
+	p.from2021Sync, err = p.createSynchronizer(cfg, from2021SyncExchange, syncFrom2021, connSettings)
 	if err != nil {
 		_ = p.Close()
 		return nil, fmt.Errorf("creating abstracts from 2021 synchronizer: %w", err)
 	}
 
-	p.until2020Sync, err = p.createSynchronizer(cfg.InstanceID, until2020SyncExchange, syncUntil2020, connSettings)
+	p.until2020Sync, err = p.createSynchronizer(cfg, until2020SyncExchange, syncUntil2020, connSettings)
 	if err != nil {
 		_ = p.Close()
 		return nil, fmt.Errorf("creating abstracts until 2020 synchronizer: %w", err)
@@ -99,13 +99,15 @@ func NewAbstractPreprocessing(cfg *config.Config) (*AbstractPreprocessing, error
 	return p, nil
 }
 
-func (p *AbstractPreprocessing) createSynchronizer(instanceID, exchangeName string, target syncTarget, connSettings middleware.ConnSettings) (*synchronizer.Synchronizer, error) {
+func (p *AbstractPreprocessing) createSynchronizer(cfg *config.Config, exchangeName string, target syncTarget, connSettings middleware.ConnSettings) (*synchronizer.Synchronizer, error) {
 	return synchronizer.NewSynchronizer(
-		instanceID,
+		cfg.InstanceID,
+		cfg.Instances,
 		exchangeName,
+		cfg.StateDir,
 		connSettings,
 		func(clientID clientid.ID) { p.onSynced(clientID, target) },
-		func(clientID clientid.ID, total uint32) { p.onFinished(clientID, target, total) },
+		func(clientID clientid.ID, total uint32) error { return p.onFinished(clientID, target, total) },
 	)
 }
 

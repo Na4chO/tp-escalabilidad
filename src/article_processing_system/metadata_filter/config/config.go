@@ -13,6 +13,7 @@ type Config struct {
 	MomPort           int
 	InstanceID        string
 	Instance          int
+	Instances         int
 	ImageFetcherCount int
 	BatchSize         int
 	StateDir          string
@@ -50,11 +51,17 @@ func NewConfig() (*Config, error) {
 		return nil, errors.New("STATE_DIR environment variable is required")
 	}
 
+	instances, err := strconv.Atoi(os.Getenv("INSTANCES"))
+	if err != nil || instances < 1 {
+		return nil, errors.New("INSTANCES environment variable is required and must be a positive number")
+	}
+
 	return &Config{
 		MomHost:           momHost,
 		MomPort:           momPort,
 		InstanceID:        instanceID,
 		Instance:          instance,
+		Instances:         instances,
 		ImageFetcherCount: imageFetcherCount,
 		BatchSize:         batchSize,
 		StateDir:          stateDir,

@@ -67,13 +67,13 @@ func NewFrequencyCollector(cfg *config.Config) (*FrequencyCollector, error) {
 
 	instanceID := strconv.Itoa(cfg.ID)
 
-	fc.partialTopSync, err = fc.createSynchronizer(instanceID, partialTopsSyncExchange, syncPartialTops, connSettings)
+	fc.partialTopSync, err = fc.createSynchronizer(instanceID, cfg, partialTopsSyncExchange, syncPartialTops, connSettings)
 	if err != nil {
 		_ = fc.Close()
 		return nil, fmt.Errorf("creating partial tops synchronizer: %w", err)
 	}
 
-	fc.resultsSync, err = fc.createSynchronizer(instanceID, resultsSyncExchange, syncResults, connSettings)
+	fc.resultsSync, err = fc.createSynchronizer(instanceID, cfg, resultsSyncExchange, syncResults, connSettings)
 	if err != nil {
 		_ = fc.Close()
 		return nil, fmt.Errorf("creating results synchronizer: %w", err)
@@ -82,13 +82,15 @@ func NewFrequencyCollector(cfg *config.Config) (*FrequencyCollector, error) {
 	return fc, nil
 }
 
-func (fc *FrequencyCollector) createSynchronizer(instanceID, exchangeName string, target syncTarget, connSettings middleware.ConnSettings) (*synchronizer.Synchronizer, error) {
+func (fc *FrequencyCollector) createSynchronizer(instanceID string, cfg *config.Config, exchangeName string, target syncTarget, connSettings middleware.ConnSettings) (*synchronizer.Synchronizer, error) {
 	return synchronizer.NewSynchronizer(
 		instanceID,
+		cfg.Instances,
 		exchangeName,
+		cfg.StateDir,
 		connSettings,
 		func(clientID clientid.ID) { fc.onSynced(clientID, target) },
-		func(clientID clientid.ID, total uint32) { fc.onFinished(clientID, target, total) },
+		func(clientID clientid.ID, total uint32) error { return fc.onFinished(clientID, target, total) },
 	)
 }
 

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,9 @@ import (
 	"github.com/Na4chO/tp-escalabilidad/common/persistence"
 	"github.com/Na4chO/tp-escalabilidad/common/synchronizer"
 )
+
+// The batches of every client are kept in this directory of the state, and the synchronizers in their own ones
+const batchesDir = "batches"
 
 type sectionInfo struct {
 	Name string `json:"name"`
@@ -47,7 +51,7 @@ type MetadataFilter struct {
 func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
-	store, err := persistence.NewStore(cfg.StateDir)
+	store, err := persistence.NewStore(filepath.Join(cfg.StateDir, batchesDir))
 	if err != nil {
 		return nil, err
 	}
@@ -82,12 +86,12 @@ func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 	}
 	mf.running.Store(true)
 
-	mf.resultsSync, err = mf.createSynchronizer(cfg.InstanceID, resultsSyncExchange, syncResults, connSettings)
+	mf.resultsSync, err = mf.createSynchronizer(cfg, resultsSyncExchange, syncResults, connSettings)
 	if err != nil {
 		mf.closeMiddlewares()
 		return nil, err
 	}
-	mf.imageSync, err = mf.createSynchronizer(cfg.InstanceID, imageSyncExchange, syncImages, connSettings)
+	mf.imageSync, err = mf.createSynchronizer(cfg, imageSyncExchange, syncImages, connSettings)
 	if err != nil {
 		mf.closeMiddlewares()
 		mf.resultsSync.Close()
@@ -101,13 +105,15 @@ func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 	return mf, nil
 }
 
-func (mf *MetadataFilter) createSynchronizer(instanceID, exchangeName string, target syncTarget, connSettings middleware.ConnSettings) (*synchronizer.Synchronizer, error) {
+func (mf *MetadataFilter) createSynchronizer(cfg *config.Config, exchangeName string, target syncTarget, connSettings middleware.ConnSettings) (*synchronizer.Synchronizer, error) {
 	return synchronizer.NewSynchronizer(
-		instanceID,
+		cfg.InstanceID,
+		cfg.Instances,
 		exchangeName,
+		cfg.StateDir,
 		connSettings,
 		func(clientID clientid.ID) { mf.onSynced(clientID, target) },
-		func(clientID clientid.ID, total uint32) { mf.onFinished(clientID, target, total) },
+		func(clientID clientid.ID, total uint32) error { return mf.onFinished(clientID, target, total) },
 	)
 }
 

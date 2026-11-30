@@ -68,13 +68,13 @@ func (p *AbstractPreprocessing) onSynced(clientID clientid.ID, target syncTarget
 	p.clearFinishedIfDone(clientID)
 }
 
-func (p *AbstractPreprocessing) onFinished(clientID clientid.ID, target syncTarget, total uint32) {
+func (p *AbstractPreprocessing) onFinished(clientID clientid.ID, target syncTarget, total uint32) error {
 	if err := p.sendEOF(clientID, target, total); err != nil {
-		slog.Error("While sending output EOF", "client", clientID, "output", target, "total", total, "err", err)
-		return
+		return fmt.Errorf("sending %s EOF: %w", target, err)
 	}
 
 	slog.Info("Client output finished", "client", clientID, "output", target, "total", total)
+	return nil
 }
 
 func (p *AbstractPreprocessing) sendEOF(clientID clientid.ID, target syncTarget, total uint32) error {

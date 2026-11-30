@@ -14,23 +14,45 @@ import (
 	"github.com/Na4chO/tp-escalabilidad/common/middleware"
 )
 
-func loadConfig() (string, middleware.ConnSettings, error) {
+type config struct {
+	instanceID   string
+	instances    int
+	stateDir     string
+	connSettings middleware.ConnSettings
+}
+
+func loadConfig() (config, error) {
 	instanceID := os.Getenv("INSTANCE_ID")
 	if instanceID == "" {
-		return "", middleware.ConnSettings{}, errors.New("INSTANCE_ID environment variable is required")
+		return config{}, errors.New("INSTANCE_ID environment variable is required")
+	}
+
+	instances, err := strconv.Atoi(os.Getenv("INSTANCES"))
+	if err != nil || instances < 1 {
+		return config{}, errors.New("INSTANCES environment variable is required and must be a positive number")
+	}
+
+	stateDir := os.Getenv("STATE_DIR")
+	if stateDir == "" {
+		return config{}, errors.New("STATE_DIR environment variable is required")
 	}
 
 	momHost := os.Getenv("MOM_HOST")
 	if momHost == "" {
-		return "", middleware.ConnSettings{}, errors.New("MOM_HOST environment variable is required")
+		return config{}, errors.New("MOM_HOST environment variable is required")
 	}
 
 	momPort, err := strconv.Atoi(os.Getenv("MOM_PORT"))
 	if err != nil {
-		return "", middleware.ConnSettings{}, errors.New("MOM_PORT environment variable is required and must be a number")
+		return config{}, errors.New("MOM_PORT environment variable is required and must be a number")
 	}
 
-	return instanceID, middleware.ConnSettings{Hostname: momHost, Port: momPort}, nil
+	return config{
+		instanceID:   instanceID,
+		instances:    instances,
+		stateDir:     stateDir,
+		connSettings: middleware.ConnSettings{Hostname: momHost, Port: momPort},
+	}, nil
 }
 
 func run() int {
@@ -41,7 +63,7 @@ func run() int {
 	}
 	defer stopHealth()
 
-	instanceID, connSettings, err := loadConfig()
+	cfg, err := loadConfig()
 	if err != nil {
 		slog.Error("While loading config", "err", err)
 		return 1
@@ -53,7 +75,7 @@ func run() int {
 		return 1
 	}
 
-	wordCounter, err := counter.NewCounter(instanceID, connSettings, batchSize)
+	wordCounter, err := counter.NewCounter(cfg.instanceID, cfg.instances, cfg.stateDir, cfg.connSettings, batchSize)
 	if err != nil {
 		slog.Error("While initializing abstract word counter", "err", err)
 		return 1

@@ -15,6 +15,8 @@ type Config struct {
 	FrequencyCollectorAmount int
 	AverageCalculatorAmount  int
 	BatchSize                int
+	StateDir                 string
+	Instances                int
 }
 
 func NewConfig() (*Config, error) {
@@ -48,6 +50,16 @@ func NewConfig() (*Config, error) {
 		return nil, err
 	}
 
+	stateDir := os.Getenv("STATE_DIR")
+	if stateDir == "" {
+		return nil, errors.New("STATE_DIR environment variable is required")
+	}
+
+	instances, err := loadAmount("INSTANCES")
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
 		MomHost:                  momHost,
 		MomPort:                  momPort,
@@ -55,6 +67,8 @@ func NewConfig() (*Config, error) {
 		FrequencyCollectorAmount: frequencyCollectorAmount,
 		AverageCalculatorAmount:  averageCalculatorAmount,
 		BatchSize:                batchSize,
+		StateDir:                 stateDir,
+		Instances:                instances,
 	}, nil
 }
 

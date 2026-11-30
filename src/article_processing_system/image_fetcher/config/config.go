@@ -13,6 +13,8 @@ type Config struct {
 	ImageCacheSize   int
 	Partition        int
 	DownloadRateMbps float64
+	StateDir         string
+	Instances        int
 }
 
 func NewConfig() (*Config, error) {
@@ -46,7 +48,19 @@ func NewConfig() (*Config, error) {
 		return nil, errors.New("DOWNLOAD_RATE_MBPS environment variable is required and must be a positive number")
 	}
 
+	stateDir := os.Getenv("STATE_DIR")
+	if stateDir == "" {
+		return nil, errors.New("STATE_DIR environment variable is required")
+	}
+
+	instances, err := strconv.Atoi(os.Getenv("INSTANCES"))
+	if err != nil || instances < 1 {
+		return nil, errors.New("INSTANCES environment variable is required and must be a positive number")
+	}
+
 	return &Config{
+		StateDir:         stateDir,
+		Instances:        instances,
 		MomHost:          momHost,
 		MomPort:          momPort,
 		UserAgent:        userAgent,
