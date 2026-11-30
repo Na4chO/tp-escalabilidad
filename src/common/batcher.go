@@ -21,9 +21,9 @@ type Batcher[T any] struct {
 }
 
 type batchTag struct {
-	sender string
-	seq    uint64
-	parts  map[string]uint32
+	sender  string
+	seq     uint64
+	indexes map[string]uint32
 }
 
 func NewBatcher[T any](size int, send func(key string, packet external.Packet[T]) error) *Batcher[T] {
@@ -33,7 +33,7 @@ func NewBatcher[T any](size int, send func(key string, packet external.Packet[T]
 func (b *Batcher[T]) StartBatch(clientID clientid.ID, sender string, seq uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.tags[clientID] = &batchTag{sender: sender, seq: seq, parts: map[string]uint32{}}
+	b.tags[clientID] = &batchTag{sender: sender, seq: seq, indexes: map[string]uint32{}}
 }
 
 func (b *Batcher[T]) Add(clientID clientid.ID, key string, item T) error {
@@ -78,8 +78,8 @@ func (b *Batcher[T]) sendBatch(clientID clientid.ID, key string, items []T) erro
 	if tag := b.tags[clientID]; tag != nil {
 		packet.Sender = tag.sender
 		packet.Seq = tag.seq
-		packet.Part = tag.parts[key]
-		tag.parts[key]++
+		packet.Index = tag.indexes[key]
+		tag.indexes[key]++
 	}
 	b.mu.Unlock()
 	return b.send(key, packet)

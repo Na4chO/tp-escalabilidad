@@ -28,8 +28,8 @@ type queryProgress struct {
 }
 
 type resultID struct {
-	seq  uint64
-	part uint32
+	seq   uint64
+	index uint32
 }
 
 type Server struct {
@@ -203,7 +203,7 @@ func (s *Server) handleClientResponse(packet external.Packet[inner.QueryResult],
 		return
 	}
 	if s.repeated(packet) {
-		slog.Info("Discarding repeated results", "client", packet.ClientID, "sender", packet.Sender, "seq", packet.Seq, "part", packet.Part)
+		slog.Info("Discarding repeated results", "client", packet.ClientID, "sender", packet.Sender, "seq", packet.Seq, "index", packet.Index)
 		ack()
 		return
 	}
@@ -270,7 +270,7 @@ func (s *Server) repeated(packet external.Packet[inner.QueryResult]) bool {
 		return false
 	}
 	last, ok := s.lastSeen[packet.ClientID][packet.Sender]
-	return ok && (packet.Seq < last.seq || packet.Seq == last.seq && packet.Part <= last.part)
+	return ok && (packet.Seq < last.seq || packet.Seq == last.seq && packet.Index <= last.index)
 }
 
 func (s *Server) markSeen(packet external.Packet[inner.QueryResult]) {
@@ -280,7 +280,7 @@ func (s *Server) markSeen(packet external.Packet[inner.QueryResult]) {
 	if s.lastSeen[packet.ClientID] == nil {
 		s.lastSeen[packet.ClientID] = map[string]resultID{}
 	}
-	s.lastSeen[packet.ClientID][packet.Sender] = resultID{seq: packet.Seq, part: packet.Part}
+	s.lastSeen[packet.ClientID][packet.Sender] = resultID{seq: packet.Seq, index: packet.Index}
 }
 
 func (s *Server) finishClient(clientID clientid.ID, client clientregistry.ClientState) {

@@ -11,7 +11,7 @@ type Packet[T any] struct {
 	ClientID clientid.ID `json:"client_id"`
 	Sender   string      `json:"sender,omitempty"`
 	Seq      uint64      `json:"seq,omitempty"`
-	Part     uint32      `json:"part,omitempty"`
+	Index    uint32      `json:"index,omitempty"`
 	IsEof    bool        `json:"is_eof"`
 	Total    uint32      `json:"total"`
 	Count    uint32      `json:"count"`

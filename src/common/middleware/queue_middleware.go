@@ -33,6 +33,12 @@ func NewQueueMiddleware(queueName string, connectionSettings ConnSettings) (Midd
 		return nil, err
 	}
 
+	if err := channel.Confirm(false); err != nil {
+		_ = channel.Close()
+		_ = conn.Close()
+		return nil, err
+	}
+
 	queue, err := queueDeclare(queueName, channel)
 	if err != nil {
 		_ = channel.Close()
@@ -86,7 +92,7 @@ func (qm *QueueMiddleware) StopConsuming() error {
 }
 
 func (qm *QueueMiddleware) Send(msg Message) error {
-	err := qm.channel.Publish(
+	confirmation, err := qm.channel.PublishWithDeferredConfirm(
 		"",
 		qm.queue.Name,
 		false,
@@ -100,6 +106,11 @@ func (qm *QueueMiddleware) Send(msg Message) error {
 		if qm.isDisconnectedErr(err) {
 			return ErrMessageMiddlewareDisconnected
 		}
+		return ErrMessageMiddlewareMessage
+	}
+
+	// The channel is in confirm mode: once rabbit confirms it has the message, it is not lost if the node crashes
+	if !confirmation.Wait() {
 		return ErrMessageMiddlewareMessage
 	}
 

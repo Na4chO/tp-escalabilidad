@@ -35,6 +35,12 @@ func NewExchangeMiddleware(exchange string, queueName string, keys []string, con
 		return nil, err
 	}
 
+	if err := channel.Confirm(false); err != nil {
+		_ = conn.Close()
+		_ = channel.Close()
+		return nil, err
+	}
+
 	err = exchangeDeclare(exchange, channel)
 	if err != nil {
 		_ = conn.Close()
@@ -179,7 +185,7 @@ func anonymousQueueDeclare(channel *amqp.Channel) (amqp.Queue, error) {
 }
 
 func (em *ExchangeMiddleware) publish(msg Message, topic string) error {
-	err := em.channel.Publish(
+	confirmation, err := em.channel.PublishWithDeferredConfirm(
 		em.exchange,
 		topic,
 		false,
@@ -192,6 +198,11 @@ func (em *ExchangeMiddleware) publish(msg Message, topic string) error {
 		if em.isDisconnectedErr(err) {
 			return ErrMessageMiddlewareDisconnected
 		}
+		return ErrMessageMiddlewareMessage
+	}
+
+	// The channel is in confirm mode: once rabbit confirms it has the message, it is not lost if the node crashes
+	if !confirmation.Wait() {
 		return ErrMessageMiddlewareMessage
 	}
 	return nil
