@@ -17,6 +17,7 @@ type Config struct {
 	Instances           int
 	ImageFetcherCount   int
 	BatchSize           int
+	SnapshotInterval    int
 	ClientsStateDir     string
 	ResultsSyncStateDir string
 	ImagesSyncStateDir  string
@@ -59,6 +60,11 @@ func NewConfig() (*Config, error) {
 		return nil, errors.New("INSTANCES environment variable is required and must be a positive number")
 	}
 
+	snapshotInterval, err := strconv.Atoi(os.Getenv("SNAPSHOT_INTERVAL"))
+	if err != nil || snapshotInterval < 1 {
+		return nil, errors.New("SNAPSHOT_INTERVAL environment variable is required and must be a positive number")
+	}
+
 	return &Config{
 		MomHost:             momHost,
 		MomPort:             momPort,
@@ -67,6 +73,7 @@ func NewConfig() (*Config, error) {
 		Instances:           instances,
 		ImageFetcherCount:   imageFetcherCount,
 		BatchSize:           batchSize,
+		SnapshotInterval:    snapshotInterval,
 		ClientsStateDir:     filepath.Join(stateDir, "clients"),
 		ResultsSyncStateDir: filepath.Join(stateDir, "results_sync"),
 		ImagesSyncStateDir:  filepath.Join(stateDir, "images_sync"),

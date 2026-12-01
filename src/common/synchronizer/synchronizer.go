@@ -131,11 +131,14 @@ func (s *Synchronizer) Finished(clientID clientid.ID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	err := s.send(clientID, inner.PeerCount{Instance: s.instanceID, Count: s.sent[clientID], Finished: true})
+	if err := s.send(clientID, inner.PeerCount{Instance: s.instanceID, Count: s.sent[clientID], Finished: true}); err != nil {
+		return err
+	}
+
 	if !s.coordinator[clientID] {
 		s.cleanup(clientID)
 	}
-	return err
+	return nil
 }
 
 func (s *Synchronizer) handleSync(msg middleware.Message, ack func(), nack func()) {

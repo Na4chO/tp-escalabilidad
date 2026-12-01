@@ -18,6 +18,8 @@ MOM = ["MOM_HOST=rabbitmq", "MOM_PORT=5672"]
 HEALTH_PORT = 9000
 # Where every pipeline node mounts its volume and keeps its state
 STATE_DIR = "/state"
+# Batches of a client that a node writes to its WAL before replacing them with a snapshot
+SNAPSHOT_INTERVAL = 100
 USER_AGENT = "SistemasDistribuidos-Grupo29/1.0 (https://github.com/Na4chO/tp-escalabilidad)"
 
 
@@ -39,7 +41,7 @@ def service(name, node, environment, extra=""):
 def replicas(node, amount, environment):
     """environment(i) returns the variables of instance i. Every instance keeps its state in its own volume."""
     return [service(f"{node}_{i}", node, [*environment(i), f"HEALTH_PORT={HEALTH_PORT}", f"STATE_DIR={STATE_DIR}",
-                                          f"INSTANCES={amount}"],
+                                          f"INSTANCES={amount}", f"SNAPSHOT_INTERVAL={SNAPSHOT_INTERVAL}"],
                     extra=f"\n    volumes:\n      - {node}_{i}_state:{STATE_DIR}")
             for i in range(amount)]
 

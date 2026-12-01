@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 
 	clientid "github.com/Na4chO/tp-escalabilidad/common/client_id"
 	"github.com/Na4chO/tp-escalabilidad/common/external"
@@ -45,21 +46,17 @@ func (mf *MetadataFilter) onSynced(clientID clientid.ID, target syncTarget) {
 		return
 	}
 
+	var err error
 	switch target {
 	case syncImages:
-		if err := mf.imageCandidates.Flush(clientID); err != nil {
-			slog.Error("While flushing image candidates", "client", clientID, "err", err)
-		}
-		if err := mf.imageSync.Finished(clientID); err != nil {
-			slog.Error("While sending finished for images sync", "client", clientID, "output", target, "err", err)
-		}
+		err = errors.Join(mf.imageCandidates.Flush(clientID), mf.imageSync.Finished(clientID))
 	case syncResults:
-		if err := mf.resultQueue.Flush(clientID); err != nil {
-			slog.Error("While flushing results", "client", clientID, "err", err)
-		}
-		if err := mf.resultsSync.Finished(clientID); err != nil {
-			slog.Error("While sending finished for results sync", "client", clientID, "output", target, "err", err)
-		}
+		err = errors.Join(mf.resultQueue.Flush(clientID), mf.resultsSync.Finished(clientID))
+	}
+	if err != nil {
+		// Nothing of the client is removed: once revived, the synchronizer resumes its closing
+		slog.Error("While finishing client output, stopping", "client", clientID, "output", target, "err", err)
+		os.Exit(1)
 	}
 
 	mf.clearFinishedIfDone(clientID)
@@ -116,6 +113,8 @@ func (mf *MetadataFilter) clearFinishedIfDone(clientID clientid.ID) {
 	}
 	delete(mf.finished, clientID)
 	delete(mf.lastSeen, clientID)
+	delete(mf.totals, clientID)
+	delete(mf.walRecords, clientID)
 	if err := mf.store.Remove(clientID.String()); err != nil {
 		slog.Error("While removing client state", "client", clientID, "err", err)
 	}

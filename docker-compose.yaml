@@ -40,6 +40,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - metadata_filter_0_state:/state
 
@@ -60,6 +61,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - metadata_filter_1_state:/state
 
@@ -80,6 +82,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - metadata_filter_2_state:/state
 
@@ -102,6 +105,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=2
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - image_fetcher_0_state:/state
 
@@ -124,6 +128,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=2
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - image_fetcher_1_state:/state
 
@@ -145,6 +150,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - abstract_preprocessing_0_state:/state
 
@@ -166,6 +172,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - abstract_preprocessing_1_state:/state
 
@@ -187,6 +194,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - abstract_preprocessing_2_state:/state
 
@@ -208,6 +216,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - frequency_collector_0_state:/state
 
@@ -229,6 +238,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - frequency_collector_1_state:/state
 
@@ -250,6 +260,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - frequency_collector_2_state:/state
 
@@ -270,6 +281,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - top_aggregator_0_state:/state
 
@@ -290,6 +302,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - top_aggregator_1_state:/state
 
@@ -310,6 +323,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - top_aggregator_2_state:/state
 
@@ -329,6 +343,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - average_calculator_0_state:/state
 
@@ -348,6 +363,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - average_calculator_1_state:/state
 
@@ -367,6 +383,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - average_calculator_2_state:/state
 
@@ -386,6 +403,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - abstract_word_counter_0_state:/state
 
@@ -405,6 +423,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - abstract_word_counter_1_state:/state
 
@@ -424,6 +443,7 @@ services:
       - HEALTH_PORT=9000
       - STATE_DIR=/state
       - INSTANCES=3
+      - SNAPSHOT_INTERVAL=100
     volumes:
       - abstract_word_counter_2_state:/state
 

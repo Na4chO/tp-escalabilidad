@@ -40,6 +40,9 @@ type MetadataFilter struct {
 	mu                sync.Mutex
 	finished          map[clientid.ID]map[syncTarget]bool
 	lastSeen          map[clientid.ID]map[string]uint64
+	totals            map[clientid.ID]counts
+	walRecords        map[clientid.ID]int
+	snapshotInterval  int
 	imgFetcherCount   int
 	sender            string
 	store             *persistence.Store
@@ -78,6 +81,9 @@ func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 		resultQueue:       resultQueue,
 		finished:          make(map[clientid.ID]map[syncTarget]bool),
 		lastSeen:          map[clientid.ID]map[string]uint64{},
+		totals:            map[clientid.ID]counts{},
+		walRecords:        map[clientid.ID]int{},
+		snapshotInterval:  cfg.SnapshotInterval,
 		sender:            "metadata_filter_" + cfg.InstanceID,
 		imgFetcherCount:   cfg.ImageFetcherCount,
 		store:             store,
@@ -216,6 +222,9 @@ func (mf *MetadataFilter) handleMetadata(packet external.Packet[inner.Metadata])
 		return err
 	}
 	mf.markSeen(clientID, packet.Sender, packet.Seq)
+	if err := mf.addBatch(clientID, batchCounts); err != nil {
+		return err
+	}
 	return mf.markProcessed(clientID, batchCounts.processed)
 }
 
