@@ -13,8 +13,10 @@ type Config struct {
 	TopAggregatorAmount     int
 	MomHost                 string
 	MomPort                 int
+	ClientsStateDir         string
 	PartialTopsSyncStateDir string
 	ResultsSyncStateDir     string
+	SnapshotInterval        int
 	Instances               int
 }
 
@@ -52,6 +54,11 @@ func NewConfig() (*Config, error) {
 		return nil, errors.New("STATE_DIR environment variable is required")
 	}
 
+	snapshotInterval, err := strconv.Atoi(os.Getenv("SNAPSHOT_INTERVAL"))
+	if err != nil || snapshotInterval < 1 {
+		return nil, errors.New("SNAPSHOT_INTERVAL environment variable is required and must be a positive number")
+	}
+
 	instances, err := strconv.Atoi(os.Getenv("INSTANCES"))
 	if err != nil || instances < 1 {
 		return nil, errors.New("INSTANCES environment variable is required and must be a positive number")
@@ -63,8 +70,10 @@ func NewConfig() (*Config, error) {
 		TopAggregatorAmount:     topAggregatorAmount,
 		MomHost:                 momHost,
 		MomPort:                 momPort,
+		ClientsStateDir:         filepath.Join(stateDir, "clients"),
 		PartialTopsSyncStateDir: filepath.Join(stateDir, "partial_tops_sync"),
 		ResultsSyncStateDir:     filepath.Join(stateDir, "results_sync"),
+		SnapshotInterval:        snapshotInterval,
 		Instances:               instances,
 	}, nil
 }

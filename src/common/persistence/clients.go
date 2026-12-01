@@ -74,6 +74,16 @@ func (c *ClientStates[S]) Recover(restore func(clientID clientid.ID, state S)) e
 	return nil
 }
 
+func (c *ClientStates[S]) View(clientID clientid.ID, view func(state S)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var state S
+	if client := c.clients[clientID]; client != nil {
+		state = client.state
+	}
+	view(state)
+}
+
 func (c *ClientStates[S]) Seen(clientID clientid.ID, sender string, seq uint64) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()

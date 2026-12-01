@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/Na4chO/tp-escalabilidad/common"
 	clientid "github.com/Na4chO/tp-escalabilidad/common/client_id"
@@ -47,46 +48,40 @@ func (fc *FrequencyCollector) onSynced(clientID clientid.ID, target syncTarget) 
 		return
 	}
 
+	var err error
 	switch target {
 	case syncPartialTops:
-		fc.flushPartialTop(clientID)
+		err = fc.flushPartialTop(clientID)
 	case syncResults:
-		if err := fc.resultQueue.Flush(clientID); err != nil {
-			slog.Error("While flushing results", "client", clientID, "err", err)
-		}
-		if err := fc.resultsSync.Finished(clientID); err != nil {
-			slog.Error("While sending finished", "client", clientID, "output", target, "err", err)
-		}
+		err = errors.Join(fc.resultQueue.Flush(clientID), fc.resultsSync.Finished(clientID))
+	}
+	if err != nil {
+		slog.Error("While finishing client output, stopping", "client", clientID, "output", target, "err", err)
+		os.Exit(1)
 	}
 
 	fc.clearFinishedIfDone(clientID)
 }
 
-func (fc *FrequencyCollector) flushPartialTop(clientID clientid.ID) {
-	fc.mu.Lock()
-	state := fc.clientStates[clientID]
-	delete(fc.clientStates, clientID)
+func (fc *FrequencyCollector) flushPartialTop(clientID clientid.ID) error {
 	var top []inner.WordCount
-	if state != nil {
-		top = fc.topWords(state)
-	}
-	fc.mu.Unlock()
+	fc.clients.View(clientID, func(state freqState) { top = fc.topWords(state) })
 
 	if len(top) > 0 {
-		if err := fc.sendPartialTop(clientID, external.Packet[inner.PartialTop]{
+		err := fc.sendPartialTop(clientID, external.Packet[inner.PartialTop]{
 			ClientID: clientID,
+			Sender:   fc.sender,
+			Seq:      fc.clients.NextSeq(clientID),
 			Count:    1,
 			Items:    []inner.PartialTop{{Top: top}},
-		}); err != nil {
-			slog.Error("While sending partial top", "client", clientID, "err", err)
-		} else {
-			fc.partialTopSync.Sent(clientID, 1)
+		})
+		if err != nil {
+			return fmt.Errorf("sending partial top: %w", err)
 		}
+		fc.partialTopSync.Sent(clientID, 1)
 	}
 
-	if err := fc.partialTopSync.Finished(clientID); err != nil {
-		slog.Error("While sending finished", "client", clientID, "output", syncPartialTops, "err", err)
-	}
+	return fc.partialTopSync.Finished(clientID)
 }
 
 func (fc *FrequencyCollector) onFinished(clientID clientid.ID, target syncTarget, total uint32) error {
@@ -150,7 +145,11 @@ func (fc *FrequencyCollector) clearFinishedIfDone(clientID clientid.ID) {
 	defer fc.mu.Unlock()
 
 	targets := fc.finished[clientID]
-	if targets[syncPartialTops] && targets[syncResults] {
-		delete(fc.finished, clientID)
+	if !targets[syncPartialTops] || !targets[syncResults] {
+		return
+	}
+	delete(fc.finished, clientID)
+	if err := fc.clients.Remove(clientID); err != nil {
+		slog.Error("While removing client state", "client", clientID, "err", err)
 	}
 }

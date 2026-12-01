@@ -16,6 +16,7 @@ import (
 	"github.com/Na4chO/tp-escalabilidad/common/external"
 	"github.com/Na4chO/tp-escalabilidad/common/inner"
 	"github.com/Na4chO/tp-escalabilidad/common/middleware"
+	"github.com/Na4chO/tp-escalabilidad/common/persistence"
 	"github.com/Na4chO/tp-escalabilidad/common/synchronizer"
 )
 
@@ -28,13 +29,20 @@ type FrequencyCollector struct {
 	partialTopSync      *synchronizer.Synchronizer
 	resultsSync         *synchronizer.Synchronizer
 
-	mu           sync.Mutex
-	clientStates map[clientid.ID]*clientState
-	finished     map[clientid.ID]map[syncTarget]bool
+	sender  string
+	clients *persistence.ClientStates[freqState]
+
+	mu       sync.Mutex
+	finished map[clientid.ID]map[syncTarget]bool
 }
 
 func NewFrequencyCollector(cfg *config.Config) (*FrequencyCollector, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
+
+	clients, err := persistence.NewClientStates[freqState](cfg.ClientsStateDir, cfg.SnapshotInterval)
+	if err != nil {
+		return nil, err
+	}
 
 	wordsKey := common.PartitionKey(common.ExchangeAbstractWords, cfg.ID)
 	wordsExchange, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractWords, []string{wordsKey}, connSettings, wordsKey)
@@ -66,7 +74,8 @@ func NewFrequencyCollector(cfg *config.Config) (*FrequencyCollector, error) {
 		wordsExchange:       wordsExchange,
 		partialTopsExchange: partialTopsExchange,
 		resultQueue:         resultQueue,
-		clientStates:        make(map[clientid.ID]*clientState),
+		sender:              "frequency_collector_" + strconv.Itoa(cfg.ID),
+		clients:             clients,
 		finished:            make(map[clientid.ID]map[syncTarget]bool),
 	}
 
@@ -82,6 +91,17 @@ func NewFrequencyCollector(cfg *config.Config) (*FrequencyCollector, error) {
 	if err != nil {
 		_ = fc.Close()
 		return nil, fmt.Errorf("creating results synchronizer: %w", err)
+	}
+
+	err = fc.clients.Recover(func(clientID clientid.ID, state freqState) {
+		fc.resultsSync.Restore(clientID, state.Processed, state.Results)
+		fc.partialTopSync.Restore(clientID, state.Processed, 0)
+		slog.Info("Client state recovered", "client", clientID, "processed", state.Processed,
+			"results", state.Results, "words", len(state.Words))
+	})
+	if err != nil {
+		_ = fc.Close()
+		return nil, fmt.Errorf("recovering state: %w", err)
 	}
 
 	return fc, nil
@@ -150,33 +170,16 @@ func (fc *FrequencyCollector) Close() error {
 	return errors.Join(errs...)
 }
 
-func (fc *FrequencyCollector) handleAbstractWordsPacket(packet external.Packet[inner.AbstractWords], ack func(), nack func()) {
+func (fc *FrequencyCollector) handleAbstractWordsPacket(packet external.Packet[inner.AbstractWords], ack func(), _ func()) {
+	var err error
 	if packet.IsEof {
-		if err := fc.handleEOFPacket(packet); err != nil {
-			slog.Error("While handling abstract words EOF", "client", packet.ClientID, "err", err)
-			nack()
-			return
-		}
-		ack()
-		return
+		err = fc.handleEOFPacket(packet)
+	} else {
+		err = fc.handleAbstractWords(packet)
 	}
-
-	sent, err := fc.handleAbstractWords(packet)
 	if err != nil {
-		slog.Error("While handling abstract words", "client", packet.ClientID, "err", err)
-		nack()
-		return
-	}
-
-	if err := fc.resultQueue.Flush(packet.ClientID); err != nil {
-		slog.Error("While flushing intersections", "client", packet.ClientID, "err", err)
-		nack()
-		return
-	}
-
-	fc.resultsSync.Sent(packet.ClientID, sent)
-	if err := fc.markProcessed(packet.ClientID, uint32(len(packet.Items))); err != nil {
-		slog.Error("While marking abstract words as processed", "client", packet.ClientID, "err", err)
+		slog.Error("While handling packet, stopping", "client", packet.ClientID, "err", err)
+		os.Exit(1)
 	}
 	ack()
 }
@@ -189,19 +192,41 @@ func (fc *FrequencyCollector) handleSignals() {
 	fc.Stop()
 }
 
-func (fc *FrequencyCollector) handleAbstractWords(packet external.Packet[inner.AbstractWords]) (uint32, error) {
-	var sent uint32
-	for _, abstractWords := range packet.Items {
-		intersections := fc.updateFrequencies(packet.ClientID, abstractWords)
-		if len(intersections) == 0 {
+func (fc *FrequencyCollector) handleAbstractWords(packet external.Packet[inner.AbstractWords]) error {
+	clientID := packet.ClientID
+	if fc.clients.Seen(clientID, packet.Sender, packet.Seq) {
+		slog.Info("Discarding duplicated batch", "client", clientID, "sender", packet.Sender, "seq", packet.Seq)
+		return nil
+	}
+
+	fc.resultQueue.StartBatch(clientID, fc.sender, fc.clients.NextSeq(clientID))
+
+	var intersections [][]string
+	fc.clients.View(clientID, func(state freqState) { intersections = state.intersections(packet.Items) })
+
+	var results uint32
+	for _, words := range intersections {
+		if len(words) == 0 {
 			continue
 		}
-		if err := fc.sendIntersections(packet.ClientID, intersections); err != nil {
-			return 0, err
+		if err := fc.sendIntersections(clientID, words); err != nil {
+			return err
 		}
-		sent++
+		results++
 	}
-	return sent, nil
+
+	if err := fc.resultQueue.Flush(clientID); err != nil {
+		return err
+	}
+	record, err := batchRecord{Items: packet.Items, Results: results}.Encode()
+	if err != nil {
+		return err
+	}
+	if err := fc.clients.Commit(clientID, packet.Sender, packet.Seq, record); err != nil {
+		return err
+	}
+	fc.resultsSync.Sent(clientID, results)
+	return fc.markProcessed(clientID, uint32(len(packet.Items)))
 }
 
 func (fc *FrequencyCollector) handleEOFPacket(packet external.Packet[inner.AbstractWords]) error {

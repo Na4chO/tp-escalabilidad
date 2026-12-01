@@ -9,31 +9,18 @@ import (
 )
 
 type idiomsFrequency struct {
-	EnglishFrequency uint32
-	FrenchFrequency  uint32
+	EnglishFrequency uint32 `json:"en"`
+	FrenchFrequency  uint32 `json:"fr"`
 }
 
-type clientState struct {
-	wordsFreq map[string]*idiomsFrequency
-}
-
-func (fc *FrequencyCollector) updateFrequencies(clientID clientid.ID, abstractWords inner.AbstractWords) []string {
-	var intersections []string
-
-	fc.mu.Lock()
-	defer fc.mu.Unlock()
-
-	state := fc.clientStateForLocked(clientID)
+func countWords(get func(word string) *idiomsFrequency, abstractWords inner.AbstractWords) []string {
 	if abstractWords.InLanguage != "en" && abstractWords.InLanguage != "fr" {
-		return intersections
+		return nil
 	}
 
+	var intersections []string
 	for _, word := range abstractWords.Words {
-		wordFreq, ok := state.wordsFreq[word]
-		if !ok {
-			wordFreq = &idiomsFrequency{}
-			state.wordsFreq[word] = wordFreq
-		}
+		wordFreq := get(word)
 		if isIntersection(abstractWords.InLanguage, wordFreq) {
 			intersections = append(intersections, word)
 		}
@@ -44,7 +31,6 @@ func (fc *FrequencyCollector) updateFrequencies(clientID clientid.ID, abstractWo
 			wordFreq.FrenchFrequency++
 		}
 	}
-
 	return intersections
 }
 
@@ -66,18 +52,9 @@ func (fc *FrequencyCollector) sendIntersections(clientID clientid.ID, intersecti
 	})
 }
 
-func (fc *FrequencyCollector) clientStateForLocked(clientID clientid.ID) *clientState {
-	state, ok := fc.clientStates[clientID]
-	if !ok {
-		state = &clientState{wordsFreq: make(map[string]*idiomsFrequency)}
-		fc.clientStates[clientID] = state
-	}
-	return state
-}
-
-func (fc *FrequencyCollector) topWords(state *clientState) []inner.WordCount {
-	top := make([]inner.WordCount, 0, len(state.wordsFreq))
-	for word, freq := range state.wordsFreq {
+func (fc *FrequencyCollector) topWords(state freqState) []inner.WordCount {
+	top := make([]inner.WordCount, 0, len(state.Words))
+	for word, freq := range state.Words {
 		top = append(top, inner.WordCount{
 			Word:  word,
 			Count: freq.EnglishFrequency + freq.FrenchFrequency,
