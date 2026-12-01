@@ -80,7 +80,7 @@ func (fc *FrequencyCollector) flushPartialTop(clientID clientid.ID) {
 		}); err != nil {
 			slog.Error("While sending partial top", "client", clientID, "err", err)
 		} else {
-			fc.partialTopSync.Sent(clientID)
+			fc.partialTopSync.Sent(clientID, 1)
 		}
 	}
 

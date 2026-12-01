@@ -63,15 +63,16 @@ func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 		return nil, err
 	}
 
-	if err := common.DeclarePartitions(common.ExchangeImageCandidates, cfg.ImageFetcherCount, connSettings); err != nil {
+	imageCandidatesEx, err := middleware.CreateExchangeMiddleware(common.ExchangeImageCandidates, nil, connSettings, "")
+	if err != nil {
 		metadataQueue.Close()
 		resultQueue.Close()
 		return nil, err
 	}
-	imageCandidatesEx, err := middleware.CreateExchangeMiddleware(common.ExchangeImageCandidates, "", nil, connSettings)
-	if err != nil {
+	if err := common.DeclarePartitionQueues(imageCandidatesEx, common.ExchangeImageCandidates, cfg.ImageFetcherCount); err != nil {
 		metadataQueue.Close()
 		resultQueue.Close()
+		imageCandidatesEx.Close()
 		return nil, err
 	}
 
@@ -225,6 +226,8 @@ func (mf *MetadataFilter) handleMetadata(packet external.Packet[inner.Metadata])
 	if err := mf.clients.Commit(clientID, packet.Sender, packet.Seq, batchCounts.Encode()); err != nil {
 		return err
 	}
+	mf.resultsSync.Sent(clientID, batchCounts.results)
+	mf.imageSync.Sent(clientID, batchCounts.images)
 	return mf.markProcessed(clientID, batchCounts.processed)
 }
 
@@ -247,7 +250,6 @@ func (mf *MetadataFilter) filterMetadata(clientID clientid.ID, metadata inner.Me
 		if err := mf.resultQueue.SendData(clientID, queryResult); err != nil {
 			return false, false, err
 		}
-		mf.resultsSync.Sent(clientID)
 	}
 	image := hasBiographySection(metadata.Sections)
 	if image {
@@ -259,7 +261,6 @@ func (mf *MetadataFilter) filterMetadata(clientID clientid.ID, metadata inner.Me
 		if err := mf.imageCandidates.Add(clientID, imageKey(mf.imagePartition(metadata.ImageUrl)), candidate); err != nil {
 			return false, false, err
 		}
-		mf.imageSync.Sent(clientID)
 	}
 	return result, image, nil
 }

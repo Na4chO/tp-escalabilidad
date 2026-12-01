@@ -17,7 +17,7 @@ type ExchangeMiddleware struct {
 	isConsuming atomic.Bool
 }
 
-func NewExchangeMiddleware(exchange string, queueName string, keys []string, connectionSettings ConnSettings) (Router, error) {
+func NewExchangeMiddleware(exchange string, keys []string, connectionSettings ConnSettings, queueName string) (Router, error) {
 	conn, err := amqp.Dial(fmt.Sprintf("amqp://%s:%d", connectionSettings.Hostname, connectionSettings.Port))
 	if err != nil {
 		return nil, err
@@ -48,32 +48,31 @@ func NewExchangeMiddleware(exchange string, queueName string, keys []string, con
 		return nil, err
 	}
 
-	em := &ExchangeMiddleware{conn: conn, channel: channel, exchange: exchange, topics: keys}
-	if len(keys) == 0 {
-		return em, nil
+	em := &ExchangeMiddleware{
+		conn:     conn,
+		channel:  channel,
+		queue:    nil,
+		exchange: exchange,
+		topics:   keys,
 	}
 
-	var queue amqp.Queue
-	if queueName == "" {
-		queue, err = anonymousQueueDeclare(channel)
-	} else {
-		queue, err = queueDeclare(queueName, channel)
+	if queueName != "" {
+		if err := em.DeclareBoundQueue(queueName, keys...); err != nil {
+			_ = conn.Close()
+			_ = channel.Close()
+			return nil, err
+		}
+		em.queue = &amqp.Queue{Name: queueName}
 	}
-	if err != nil {
-		_ = conn.Close()
-		_ = channel.Close()
-		return nil, err
-	}
-
-	err = bindQueueToTopics(&queue, channel, exchange, keys)
-	if err != nil {
-		_ = conn.Close()
-		_ = channel.Close()
-		return nil, err
-	}
-
-	em.queue = &queue
 	return em, nil
+}
+
+func (em *ExchangeMiddleware) DeclareBoundQueue(queueName string, keys ...string) error {
+	queue, err := queueDeclare(queueName, em.channel)
+	if err != nil {
+		return ErrMessageMiddlewareMessage
+	}
+	return bindQueueToTopics(&queue, em.channel, em.exchange, keys)
 }
 
 func (em *ExchangeMiddleware) StartConsuming(callbackFunc func(msg Message, ack func(), nack func())) error {
@@ -88,7 +87,8 @@ func (em *ExchangeMiddleware) StartConsuming(callbackFunc func(msg Message, ack 
 	for d := range msgs {
 		msg := Message{Body: string(d.Body)}
 		ack := func() { _ = d.Ack(false) }
-		nack := func() { _ = d.Nack(false, false) }
+		// a failed message goes back to the queue to be retried
+		nack := func() { _ = d.Nack(false, true) }
 
 		callbackFunc(msg, ack, nack)
 	}
@@ -168,22 +168,6 @@ func bindQueueToTopics(queue *amqp.Queue, channel *amqp.Channel, exchange string
 	return nil
 }
 
-func anonymousQueueDeclare(channel *amqp.Channel) (amqp.Queue, error) {
-	queue, err := channel.QueueDeclare(
-		"",
-		false,
-		false,
-		true,
-		false,
-		nil,
-	)
-	if err != nil {
-		return amqp.Queue{}, ErrMessageMiddlewareMessage
-	}
-
-	return queue, nil
-}
-
 func (em *ExchangeMiddleware) publish(msg Message, topic string) error {
 	confirmation, err := em.channel.PublishWithDeferredConfirm(
 		em.exchange,
@@ -210,7 +194,7 @@ func (em *ExchangeMiddleware) publish(msg Message, topic string) error {
 
 func (em *ExchangeMiddleware) consume() (<-chan amqp.Delivery, error) {
 	if em.queue == nil {
-		return nil, fmt.Errorf("%w: exchange %s has no keys to consume", ErrMessageMiddlewareMessage, em.exchange)
+		return nil, ErrMessageMiddlewareNoQueue
 	}
 	msgs, err := em.channel.Consume(
 		em.queue.Name,

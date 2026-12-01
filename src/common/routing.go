@@ -6,10 +6,25 @@ import (
 	"hash/fnv"
 
 	clientid "github.com/Na4chO/tp-escalabilidad/common/client_id"
+	"github.com/Na4chO/tp-escalabilidad/common/middleware"
 )
 
 func PartitionKey(prefix string, partition int) string {
 	return fmt.Sprintf("%s_%d", prefix, partition)
+}
+
+func InstanceQueue(exchange string, instanceID string) string {
+	return fmt.Sprintf("%s_%s", exchange, instanceID)
+}
+
+func DeclarePartitionQueues(exchange middleware.Router, prefix string, partitions int) error {
+	for partition := range partitions {
+		key := PartitionKey(prefix, partition)
+		if err := exchange.DeclareBoundQueue(key, key); err != nil {
+			return fmt.Errorf("declaring partition queue %s: %w", key, err)
+		}
+	}
+	return nil
 }
 
 func ClientPartition(clientID clientid.ID, partitions int) int {

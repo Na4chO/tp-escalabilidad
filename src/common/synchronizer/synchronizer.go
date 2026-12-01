@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/Na4chO/tp-escalabilidad/common"
 	clientid "github.com/Na4chO/tp-escalabilidad/common/client_id"
 	"github.com/Na4chO/tp-escalabilidad/common/external"
 	"github.com/Na4chO/tp-escalabilidad/common/inner"
@@ -41,15 +42,16 @@ func NewSynchronizer(instanceID string, instances int, exchangeName string, stat
 	if err != nil {
 		return nil, err
 	}
-	for i := range instances {
-		queue := syncQueue(exchangeName, strconv.Itoa(i))
-		if err := middleware.DeclareQueue(exchangeName, queue, []string{syncKey}, connSettings); err != nil {
-			return nil, fmt.Errorf("declaring sync queue %s: %w", queue, err)
-		}
-	}
-	exchange, err := middleware.CreateExchangeMiddleware(exchangeName, syncQueue(exchangeName, instanceID), []string{syncKey}, connSettings)
+	exchange, err := middleware.CreateExchangeMiddleware(exchangeName, []string{syncKey}, connSettings, common.InstanceQueue(exchangeName, instanceID))
 	if err != nil {
 		return nil, fmt.Errorf("creating sync exchange: %w", err)
+	}
+	// Every instance declares the queues of the rest, so that what is published before one of them starts waits for it
+	for i := range instances {
+		if err := exchange.DeclareBoundQueue(common.InstanceQueue(exchangeName, strconv.Itoa(i)), syncKey); err != nil {
+			exchange.Close()
+			return nil, fmt.Errorf("declaring sync queues: %w", err)
+		}
 	}
 
 	s := &Synchronizer{
@@ -73,13 +75,9 @@ func NewSynchronizer(instanceID string, instances int, exchangeName string, stat
 	return s, nil
 }
 
-func syncQueue(exchangeName string, instanceID string) string {
-	return exchangeName + "_" + instanceID
-}
-
 func (s *Synchronizer) StartConsuming() error {
 	s.resume()
-	return s.exchange.StartConsuming(s.handleSync)
+	return common.ConsumePackets(s.exchange, s.handleSync)
 }
 
 func (s *Synchronizer) StopConsuming() error {
@@ -120,11 +118,12 @@ func (s *Synchronizer) EndOfData(clientID clientid.ID, total uint32) error {
 	return s.sendCount(clientID)
 }
 
-func (s *Synchronizer) Sent(clientID clientid.ID) {
+// Sent adds count items published downstream for the client
+func (s *Synchronizer) Sent(clientID clientid.ID, count uint32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.sent[clientID]++
+	s.sent[clientID] += count
 }
 
 func (s *Synchronizer) Finished(clientID clientid.ID) error {
@@ -141,14 +140,8 @@ func (s *Synchronizer) Finished(clientID clientid.ID) error {
 	return nil
 }
 
-func (s *Synchronizer) handleSync(msg middleware.Message, ack func(), nack func()) {
-	packet, err := external.DecodePacket[inner.PeerCount]([]byte(msg.Body))
-	if err != nil {
-		slog.Error("Discarding sync message", "err", err)
-		nack()
-		return
-	}
-
+func (s *Synchronizer) handleSync(packet external.Packet[inner.PeerCount], ack func(), _ func()) {
+	var err error
 	s.mu.Lock()
 	if packet.Payload.Finished {
 		err = s.handleFinished(packet.ClientID, packet.Payload)

@@ -38,7 +38,7 @@ func NewTopAggregator(cfg *config.Config) (*TopAggregator, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
 	inputKey := common.PartitionKey(common.ExchangePartialTops, cfg.ID)
-	partialTopExchange, err := middleware.CreateExchangeMiddleware(common.ExchangePartialTops, "", []string{inputKey}, connSettings)
+	partialTopExchange, err := middleware.CreateExchangeMiddleware(common.ExchangePartialTops, []string{inputKey}, connSettings, inputKey)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func (ta *TopAggregator) Run() error {
 	go ta.handleSignals()
 
 	err := errors.Join(
-		ta.partialTopExchange.StartConsuming(ta.handlePartialTopMessage),
+		common.ConsumePackets(ta.partialTopExchange, ta.handlePartialTopPacket),
 		ta.closeMiddlewares(),
 	)
 
@@ -89,17 +89,6 @@ func (ta *TopAggregator) closeMiddlewares() error {
 		ta.partialTopExchange.Close(),
 		ta.resultQueue.Close(),
 	)
-}
-
-func (ta *TopAggregator) handlePartialTopMessage(msg middleware.Message, ack func(), nack func()) {
-	packet, err := external.DecodePacket[inner.PartialTop]([]byte(msg.Body))
-	if err != nil {
-		slog.Error("Discarding partial top message", "err", err)
-		nack()
-		return
-	}
-
-	ta.handlePartialTopPacket(packet, ack, nack)
 }
 
 func (ta *TopAggregator) handlePartialTopPacket(packet external.Packet[inner.PartialTop], ack func(), nack func()) {

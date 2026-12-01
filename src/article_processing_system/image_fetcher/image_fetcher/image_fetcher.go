@@ -181,6 +181,7 @@ func (f *ImageFetcher) handleCandidates(packet external.Packet[inner.ImageCandid
 	if err := f.clients.Commit(clientID, packet.Sender, packet.Seq, batchCounts.Encode()); err != nil {
 		return err
 	}
+	f.synchronizer.Sent(clientID, batchCounts.sent)
 	return f.synchronizer.Processed(clientID, batchCounts.processed)
 }
 
@@ -212,7 +213,6 @@ func (f *ImageFetcher) sendResult(clientID clientid.ID, metadata inner.ImageCand
 	}); err != nil {
 		return err
 	}
-	f.synchronizer.Sent(clientID)
 	return nil
 }
 

@@ -28,12 +28,12 @@ type Calculator struct {
 func NewCalculator(cfg *config.Config) (*Calculator, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 	inputKey := common.PartitionKey(common.ExchangeAbstractsUntil2020, cfg.ID)
-	input, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractsUntil2020, "", []string{inputKey}, connSettings)
+	input, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractsUntil2020, []string{inputKey}, connSettings, inputKey)
 	if err != nil {
 		return nil, fmt.Errorf("creating input exchange: %w", err)
 	}
 
-	averages, err := middleware.CreateExchangeMiddleware("averages", "", nil, connSettings)
+	averages, err := middleware.CreateExchangeMiddleware(common.ExchangeAverages, nil, connSettings, "")
 	if err != nil {
 		input.Close()
 		return nil, fmt.Errorf("creating averages exchange: %w", err)
@@ -43,7 +43,7 @@ func NewCalculator(cfg *config.Config) (*Calculator, error) {
 }
 
 func (c *Calculator) Run() error {
-	return c.input.StartConsuming(c.handleMessage)
+	return common.ConsumePackets(c.input, c.handlePacket)
 }
 
 func (c *Calculator) Stop() error {
@@ -55,14 +55,8 @@ func (c *Calculator) Close() {
 	c.averages.Close()
 }
 
-func (c *Calculator) handleMessage(msg middleware.Message, ack func(), nack func()) {
-	packet, err := external.DecodePacket[inner.AbstractWordCount]([]byte(msg.Body))
-	if err != nil {
-		slog.Error("Discarding message", "err", err)
-		nack()
-		return
-	}
-
+func (c *Calculator) handlePacket(packet external.Packet[inner.AbstractWordCount], ack func(), nack func()) {
+	var err error
 	if packet.IsEof {
 		err = c.handleEof(packet.ClientID, packet.Total)
 	} else {
@@ -108,7 +102,7 @@ func (c *Calculator) sendAverageIfDone(clientID clientid.ID, stats *clientStats)
 		return err
 	}
 	slog.Info("Average calculated", "client", clientID, "average", average)
-	return c.averages.SendTo("average", middleware.Message{Body: string(data)})
+	return c.averages.SendTo(common.KeyAverage, middleware.Message{Body: string(data)})
 }
 
 func (c *Calculator) statsFor(clientID clientid.ID) *clientStats {

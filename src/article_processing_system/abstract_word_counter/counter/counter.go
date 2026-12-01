@@ -1,7 +1,6 @@
 package counter
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -51,7 +50,7 @@ func NewCounter(instanceID string, instances int, syncStateDir string, connSetti
 		return nil, fmt.Errorf("creating synchronizer: %w", err)
 	}
 
-	averages, err := middleware.CreateExchangeMiddleware("averages", "", []string{"average"}, connSettings)
+	averages, err := middleware.CreateExchangeMiddleware(common.ExchangeAverages, []string{common.KeyAverage}, connSettings, common.InstanceQueue(common.ExchangeAverages, instanceID))
 	if err != nil {
 		input.Close()
 		syncer.Close()
@@ -76,7 +75,7 @@ func NewCounter(instanceID string, instances int, syncStateDir string, connSetti
 func (c *Counter) Run() error {
 	errs := make(chan error, 3)
 	go func() { errs <- c.synchronizer.StartConsuming() }()
-	go func() { errs <- c.averages.StartConsuming(c.handleAverage) }()
+	go func() { errs <- common.ConsumePackets(c.averages, c.handleAverage) }()
 	go func() { errs <- c.input.StartConsuming(c.handleInput) }()
 
 	var firstErr error
@@ -103,42 +102,42 @@ func (c *Counter) Close() {
 }
 
 func (c *Counter) handleInput(packet external.Packet[inner.AbstractWordCount], ack func(), nack func()) {
-	var err error
 	if packet.IsEof {
-		err = c.handleEof(packet.ClientID, packet.Total)
-	} else {
-		err = c.handleWordCounts(packet.ClientID, packet.Items)
+		if err := c.handleEof(packet.ClientID, packet.Total); err != nil {
+			slog.Error("While handling word counts EOF", "client", packet.ClientID, "err", err)
+			nack()
+			return
+		}
+		ack()
+		return
 	}
-	if err != nil {
-		slog.Error("While handling message", "client", packet.ClientID, "err", err)
+
+	if err := c.handleWordCounts(packet.ClientID, packet.Items); err != nil {
+		slog.Error("While handling word counts", "client", packet.ClientID, "err", err)
 		nack()
 		return
+	}
+
+	if err := c.synchronizer.Processed(packet.ClientID, uint32(len(packet.Items))); err != nil {
+		slog.Error("While marking word counts as processed", "client", packet.ClientID, "err", err)
 	}
 	ack()
 }
 
-func (c *Counter) handleWordCounts(clientID clientid.ID, batch []inner.AbstractWordCount) (err error) {
-	defer func() { err = errors.Join(err, c.synchronizer.Processed(clientID, uint32(len(batch)))) }()
+func (c *Counter) handleWordCounts(clientID clientid.ID, batch []inner.AbstractWordCount) error {
 	for _, wordCount := range batch {
-		if appendErr := appendCount(c.countsDir, clientID, wordCount.Url, wordCount.Count); appendErr != nil {
-			err = errors.Join(err, fmt.Errorf("storing word count: %w", appendErr))
+		if err := appendCount(c.countsDir, clientID, wordCount.Url, wordCount.Count); err != nil {
+			return fmt.Errorf("storing word count: %w", err)
 		}
 	}
-	return err
+	return nil
 }
 
 func (c *Counter) handleEof(clientID clientid.ID, total uint32) error {
 	return c.synchronizer.EndOfData(clientID, total)
 }
 
-func (c *Counter) handleAverage(msg middleware.Message, ack func(), nack func()) {
-	packet, err := external.DecodePacket[inner.Average]([]byte(msg.Body))
-	if err != nil {
-		slog.Error("Discarding average message", "err", err)
-		nack()
-		return
-	}
-
+func (c *Counter) handleAverage(packet external.Packet[inner.Average], ack func(), nack func()) {
 	avg := packet.Payload.Average
 	c.filterIfReady(packet.ClientID, func(p *pending) { p.avg = &avg })
 	ack()
@@ -207,7 +206,7 @@ func (c *Counter) sendResults(clientID clientid.ID, average float64) error {
 			return err
 		}
 		passed++
-		c.synchronizer.Sent(clientID)
+		c.synchronizer.Sent(clientID, 1)
 		return nil
 	})
 	if err != nil {
