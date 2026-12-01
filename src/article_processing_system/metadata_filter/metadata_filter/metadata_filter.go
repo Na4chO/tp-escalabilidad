@@ -199,8 +199,11 @@ func (mf *MetadataFilter) handleMetadata(packet external.Packet[inner.Metadata])
 		return nil
 	}
 
-	mf.resultQueue.StartBatch(clientID, mf.sender, packet.Seq)
-	mf.imageCandidates.StartBatch(clientID, mf.sender, packet.Seq)
+	// The outputs are numbered by the batches of the client processed so far, so they come out the same if the batch
+	// is processed again after a crash
+	seq := mf.clients.NextSeq(clientID)
+	mf.resultQueue.StartBatch(clientID, mf.sender, seq)
+	mf.imageCandidates.StartBatch(clientID, mf.sender, seq)
 
 	batchCounts := counts{processed: uint32(len(packet.Items))}
 	for _, metadata := range packet.Items {

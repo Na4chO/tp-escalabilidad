@@ -160,8 +160,9 @@ func (f *ImageFetcher) handleCandidates(packet external.Packet[inner.ImageCandid
 		return nil
 	}
 
-	// The results carry the seq of the input, so they come out the same if the batch is processed again
-	f.resultQueue.StartBatch(clientID, f.sender, packet.Seq)
+	// The results are numbered by the batches of the client processed so far, so they come out the same if the batch
+	// is processed again after a crash
+	f.resultQueue.StartBatch(clientID, f.sender, f.clients.NextSeq(clientID))
 
 	batchCounts := counts{processed: uint32(len(packet.Items))}
 	for _, candidate := range packet.Items {

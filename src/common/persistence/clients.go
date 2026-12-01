@@ -19,6 +19,8 @@ type clientState[S State[S]] struct {
 	state      S
 	lastSeen   map[string]uint64
 	walRecords int
+	// batches is how many batches of the client were committed, which numbers the outputs of the node
+	batches uint64
 }
 
 type ClientStates[S State[S]] struct {
@@ -66,6 +68,7 @@ func (c *ClientStates[S]) Recover(restore func(clientID clientid.ID, state S)) e
 			client.lastSeen[sender] = max(client.lastSeen[sender], seq)
 		}
 		client.walRecords = len(records)
+		client.batches += uint64(len(records))
 		c.clients[clientID] = client
 		restore(clientID, client.state)
 	}
@@ -77,6 +80,17 @@ func (c *ClientStates[S]) Seen(clientID clientid.ID, sender string, seq uint64) 
 	defer c.mu.Unlock()
 	client := c.clients[clientID]
 	return client != nil && seq <= client.lastSeen[sender]
+}
+
+// NextSeq is the seq of the outputs of the next batch of the client: one more than the batches committed. A batch that
+// is processed again after a crash gets the same seq, since it was not committed.
+func (c *ClientStates[S]) NextSeq(clientID clientid.ID) uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if client := c.clients[clientID]; client != nil {
+		return client.batches + 1
+	}
+	return 1
 }
 
 func (c *ClientStates[S]) Commit(clientID clientid.ID, sender string, seq uint64, batch []byte) error {
@@ -97,6 +111,7 @@ func (c *ClientStates[S]) Commit(clientID clientid.ID, sender string, seq uint64
 	}
 	client.state = state
 	client.lastSeen[sender] = max(client.lastSeen[sender], seq)
+	client.batches++
 
 	client.walRecords++
 	if client.walRecords < c.snapshotInterval {
@@ -131,7 +146,7 @@ func decodeRecord(record []byte) (string, uint64, []byte, error) {
 }
 
 func (c *ClientStates[S]) encodeSnapshot(client *clientState[S]) []byte {
-	data := fmt.Appendf(nil, "%d\n", len(client.lastSeen))
+	data := fmt.Appendf(nil, "%d %d\n", client.batches, len(client.lastSeen))
 	for sender, seq := range client.lastSeen {
 		data = fmt.Appendf(data, "%s %d\n", sender, seq)
 	}
@@ -145,7 +160,7 @@ func (c *ClientStates[S]) decodeSnapshot(snapshot []byte) (*clientState[S], erro
 	}
 	lines := strings.SplitN(string(snapshot), "\n", 2)
 	var senders int
-	if _, err := fmt.Sscanf(lines[0], "%d", &senders); err != nil || len(lines) < 2 {
+	if _, err := fmt.Sscanf(lines[0], "%d %d", &client.batches, &senders); err != nil || len(lines) < 2 {
 		return nil, fmt.Errorf("malformed snapshot header %q", lines[0])
 	}
 	rest := lines[1]
