@@ -3,14 +3,17 @@ package config
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 )
 
 type Config struct {
-	TopSize int
-	ID      int
-	MomHost string
-	MomPort int
+	TopSize          int
+	ID               int
+	MomHost          string
+	MomPort          int
+	ClientsStateDir  string
+	SnapshotInterval int
 }
 
 func NewConfig() (*Config, error) {
@@ -37,10 +40,22 @@ func NewConfig() (*Config, error) {
 		return nil, errors.New("MOM_HOST environment variable is required")
 	}
 
+	stateDir := os.Getenv("STATE_DIR")
+	if stateDir == "" {
+		return nil, errors.New("STATE_DIR environment variable is required")
+	}
+
+	snapshotInterval, err := strconv.Atoi(os.Getenv("SNAPSHOT_INTERVAL"))
+	if err != nil || snapshotInterval < 1 {
+		return nil, errors.New("SNAPSHOT_INTERVAL environment variable is required and must be a positive number")
+	}
+
 	return &Config{
-		TopSize: topSize,
-		ID:      id,
-		MomHost: momHost,
-		MomPort: momPort,
+		TopSize:          topSize,
+		ID:               id,
+		MomHost:          momHost,
+		MomPort:          momPort,
+		ClientsStateDir:  filepath.Join(stateDir, "clients"),
+		SnapshotInterval: snapshotInterval,
 	}, nil
 }

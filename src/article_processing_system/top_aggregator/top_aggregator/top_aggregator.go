@@ -1,13 +1,12 @@
 package topaggregator
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
-	"slices"
+	"strconv"
 	"sync/atomic"
 	"syscall"
 
@@ -17,25 +16,27 @@ import (
 	"github.com/Na4chO/tp-escalabilidad/common/external"
 	"github.com/Na4chO/tp-escalabilidad/common/inner"
 	"github.com/Na4chO/tp-escalabilidad/common/middleware"
+	"github.com/Na4chO/tp-escalabilidad/common/persistence"
 )
 
-type clientState struct {
-	topWords      []inner.WordCount
-	receivedCount uint32
-	expectedTotal uint32
-	hasEOF        bool
-}
+const eofSender = "eof"
 
 type TopAggregator struct {
 	running            atomic.Bool
 	topSize            int
-	clientStates       map[clientid.ID]*clientState
+	sender             string
+	clients            *persistence.ClientStates[topState]
 	partialTopExchange middleware.Router
 	resultQueue        *common.PacketQueue[inner.QueryResult]
 }
 
 func NewTopAggregator(cfg *config.Config) (*TopAggregator, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
+
+	clients, err := persistence.NewClientStates[topState](cfg.ClientsStateDir, cfg.SnapshotInterval)
+	if err != nil {
+		return nil, err
+	}
 
 	inputKey := common.PartitionKey(common.ExchangePartialTops, cfg.ID)
 	partialTopExchange, err := middleware.CreateExchangeMiddleware(common.ExchangePartialTops, []string{inputKey}, connSettings, inputKey)
@@ -51,10 +52,21 @@ func NewTopAggregator(cfg *config.Config) (*TopAggregator, error) {
 
 	ta := &TopAggregator{
 		topSize:            cfg.TopSize,
-		clientStates:       make(map[clientid.ID]*clientState),
+		sender:             "top_aggregator_" + strconv.Itoa(cfg.ID),
+		clients:            clients,
 		partialTopExchange: partialTopExchange,
 		resultQueue:        resultQueue,
 	}
+
+	err = ta.clients.Recover(func(clientID clientid.ID, state topState) {
+		slog.Info("Client state recovered", "client", clientID, "received", state.Received,
+			"expected", state.Expected, "eof", state.HasEOF)
+	})
+	if err != nil {
+		_ = ta.closeMiddlewares()
+		return nil, fmt.Errorf("recovering state: %w", err)
+	}
+
 	ta.running.Store(true)
 	return ta, nil
 }
@@ -91,113 +103,75 @@ func (ta *TopAggregator) closeMiddlewares() error {
 	)
 }
 
-func (ta *TopAggregator) handlePartialTopPacket(packet external.Packet[inner.PartialTop], ack func(), nack func()) {
+func (ta *TopAggregator) handlePartialTopPacket(packet external.Packet[inner.PartialTop], ack func(), _ func()) {
 	var err error
 	if packet.IsEof {
 		err = ta.handleEOFPacket(packet)
 	} else {
 		err = ta.handleDataPacket(packet)
 	}
-
 	if err != nil {
-		slog.Error("Error processing partial top packet", "clientID", packet.ClientID, "isEOF", packet.IsEof, "err", err)
-		nack()
-		return
+		slog.Error("While handling packet, stopping", "client", packet.ClientID, "err", err)
+		os.Exit(1)
+	}
+
+	if err := ta.finishIfComplete(packet.ClientID); err != nil {
+		slog.Error("While finishing client, stopping", "client", packet.ClientID, "err", err)
+		os.Exit(1)
 	}
 	ack()
 }
 
 func (ta *TopAggregator) handleDataPacket(packet external.Packet[inner.PartialTop]) error {
-	state := ta.clientStateFor(packet.ClientID)
-
-	for _, partialTop := range packet.Items {
-		incoming := partialTop.Top
-		slices.SortFunc(incoming, func(a, b inner.WordCount) int {
-			if byCount := cmp.Compare(b.Count, a.Count); byCount != 0 {
-				return byCount
-			}
-			return cmp.Compare(a.Word, b.Word)
-		})
-
-		state.topWords = mergeTops(state.topWords, incoming, ta.topSize)
-		state.receivedCount++
-	}
-
-	return ta.checkAndFinalize(packet.ClientID, state)
-}
-
-func mergeTops(current, incoming []inner.WordCount, topSize int) []inner.WordCount {
-	if len(incoming) == 0 {
-		return current
-	}
-	if len(current) == 0 {
-		if len(incoming) > topSize {
-			return incoming[:topSize]
-		}
-		return incoming
-	}
-
-	newTop := make([]inner.WordCount, min(topSize, len(current)+len(incoming)))
-
-	i, j := 0, 0
-	for (i+j < topSize) && (i < len(current) || j < len(incoming)) {
-		switch {
-		case j >= len(incoming):
-			newTop[i+j] = current[i]
-			i++
-		case i >= len(current):
-			newTop[i+j] = incoming[j]
-			j++
-		case current[i].Count < incoming[j].Count:
-			newTop[i+j] = incoming[j]
-			j++
-		case current[i].Count == incoming[j].Count && incoming[j].Word < current[i].Word:
-			newTop[i+j] = incoming[j]
-			j++
-		default:
-			newTop[i+j] = current[i]
-			i++
-		}
-	}
-
-	return newTop
-}
-
-func (ta *TopAggregator) handleEOFPacket(packet external.Packet[inner.PartialTop]) error {
-	state := ta.clientStateFor(packet.ClientID)
-	state.hasEOF = true
-	state.expectedTotal = packet.Total
-
-	return ta.checkAndFinalize(packet.ClientID, state)
-}
-
-func (ta *TopAggregator) checkAndFinalize(clientID clientid.ID, state *clientState) error {
-	if !state.hasEOF || state.receivedCount < state.expectedTotal {
+	clientID := packet.ClientID
+	if ta.clients.Seen(clientID, packet.Sender, packet.Seq, packet.Index) {
+		slog.Info("Discarding duplicated batch", "client", clientID, "sender", packet.Sender, "seq", packet.Seq)
 		return nil
 	}
 
-	result := inner.QueryResult{
-		QueryType: inner.QueryTopWords,
-		TopWords:  state.topWords,
-	}
-
-	if err := ta.resultQueue.SendData(clientID, result); err != nil {
-		return fmt.Errorf("sending result for client %s: %w", clientID, err)
-	}
-
-	if err := ta.resultQueue.SendEOFWithPayload(clientID, inner.QueryResult{QueryType: inner.QueryTopWords}); err != nil {
-		return fmt.Errorf("sending EOF result for client %s: %w", clientID, err)
-	}
-
-	delete(ta.clientStates, clientID)
-	return nil
+	var record topRecord
+	ta.clients.View(clientID, func(state topState) { record = state.merge(packet.Items, ta.topSize) })
+	return ta.commit(clientID, packet.Sender, packet.Seq, packet.Index, record)
 }
 
-func (ta *TopAggregator) clientStateFor(clientID clientid.ID) *clientState {
-	state, exists := ta.clientStates[clientID]
-	if !exists {
-		state = &clientState{topWords: []inner.WordCount{}}
-		ta.clientStates[clientID] = state
+func (ta *TopAggregator) handleEOFPacket(packet external.Packet[inner.PartialTop]) error {
+	clientID := packet.ClientID
+	if ta.clients.Seen(clientID, eofSender, 0, 0) {
+		slog.Info("Discarding duplicated EOF", "client", clientID)
+		return nil
 	}
-	return state
+	return ta.commit(clientID, eofSender, 0, 0, topRecord{EOF: true, Total: packet.Total})
+}
+
+func (ta *TopAggregator) commit(clientID clientid.ID, sender string, seq uint64, index uint32, record topRecord) error {
+	data, err := record.Encode()
+	if err != nil {
+		return err
+	}
+	return ta.clients.Commit(clientID, sender, seq, index, data)
+}
+
+func (ta *TopAggregator) finishIfComplete(clientID clientid.ID) error {
+	var top []inner.WordCount
+	var complete bool
+	ta.clients.View(clientID, func(state topState) {
+		top = state.Top
+		complete = state.complete()
+	})
+	if !complete {
+		return nil
+	}
+
+	ta.resultQueue.StartBatch(clientID, ta.sender, ta.clients.NextSeq(clientID))
+	if err := ta.resultQueue.SendData(clientID, inner.QueryResult{QueryType: inner.QueryTopWords, TopWords: top}); err != nil {
+		return fmt.Errorf("sending top: %w", err)
+	}
+	if err := ta.resultQueue.SendEOFWithPayload(clientID, inner.QueryResult{QueryType: inner.QueryTopWords}); err != nil {
+		return fmt.Errorf("sending top EOF: %w", err)
+	}
+	if err := ta.clients.Remove(clientID); err != nil {
+		return fmt.Errorf("removing client state: %w", err)
+	}
+	slog.Info("Client finished", "client", clientID, "words", len(top))
+	return nil
 }

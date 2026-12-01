@@ -195,11 +195,12 @@ func (s *Server) disconnectClient(clientID clientid.ID, conn net.Conn, err error
 	conn.Close()
 }
 
-func (s *Server) handleClientResponse(packet external.Packet[inner.QueryResult], ack func(), nack func()) {
+func (s *Server) handleClientResponse(packet external.Packet[inner.QueryResult], ack func(), _ func()) {
 	client, ok := s.registry.Get(packet.ClientID)
 	if !ok {
-		slog.Debug("Client not found in registry", "clientID", packet.ClientID)
-		nack()
+		slog.Info("Discarding results of a client that is no longer connected", "client", packet.ClientID,
+			"sender", packet.Sender, "seq", packet.Seq, "index", packet.Index)
+		ack()
 		return
 	}
 	if s.repeated(packet) {

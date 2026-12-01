@@ -1,8 +1,12 @@
 package persistence
 
 import (
+	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -38,11 +42,14 @@ type clientState[S State[S]] struct {
 	batches    uint64
 }
 
+const finishedFile = "finished"
+
 type ClientStates[S State[S]] struct {
 	store            *Store
 	snapshotInterval int
 	mu               sync.Mutex
 	clients          map[clientid.ID]*clientState[S]
+	finished         map[clientid.ID]bool
 }
 
 func NewClientStates[S State[S]](dir string, snapshotInterval int) (*ClientStates[S], error) {
@@ -50,10 +57,18 @@ func NewClientStates[S State[S]](dir string, snapshotInterval int) (*ClientState
 	if err != nil {
 		return nil, err
 	}
-	return &ClientStates[S]{store: store, snapshotInterval: snapshotInterval, clients: map[clientid.ID]*clientState[S]{}}, nil
+	return &ClientStates[S]{
+		store:            store,
+		snapshotInterval: snapshotInterval,
+		clients:          map[clientid.ID]*clientState[S]{},
+		finished:         map[clientid.ID]bool{},
+	}, nil
 }
 
 func (c *ClientStates[S]) Recover(restore func(clientID clientid.ID, state S)) error {
+	if err := c.loadFinished(); err != nil {
+		return fmt.Errorf("loading finished clients: %w", err)
+	}
 	names, err := c.store.Clients()
 	if err != nil {
 		return fmt.Errorf("listing clients: %w", err)
@@ -62,6 +77,12 @@ func (c *ClientStates[S]) Recover(restore func(clientID clientid.ID, state S)) e
 		clientID, err := clientid.Parse(name)
 		if err != nil {
 			return err
+		}
+		if c.finished[clientID] {
+			if err := c.store.Remove(name); err != nil {
+				return fmt.Errorf("removing finished client %s: %w", name, err)
+			}
+			continue
 		}
 		snapshot, records, err := c.store.Load(name)
 		if err != nil {
@@ -103,6 +124,9 @@ func (c *ClientStates[S]) View(clientID clientid.ID, view func(state S)) {
 func (c *ClientStates[S]) Seen(clientID clientid.ID, sender string, seq uint64, index uint32) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.finished[clientID] {
+		return true
+	}
 	client := c.clients[clientID]
 	if client == nil {
 		return false
@@ -155,8 +179,46 @@ func (c *ClientStates[S]) Commit(clientID clientid.ID, sender string, seq uint64
 func (c *ClientStates[S]) Remove(clientID clientid.ID) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.markFinished(clientID); err != nil {
+		return err
+	}
 	delete(c.clients, clientID)
 	return c.store.Remove(clientID.String())
+}
+
+func (c *ClientStates[S]) markFinished(clientID clientid.ID) error {
+	file, err := os.OpenFile(filepath.Join(c.store.dir, finishedFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := file.WriteString(clientID.String() + "\n"); err != nil {
+		return errors.Join(err, file.Close())
+	}
+	if err := errors.Join(file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	c.finished[clientID] = true
+	return nil
+}
+
+func (c *ClientStates[S]) loadFinished() error {
+	data, err := os.ReadFile(filepath.Join(c.store.dir, finishedFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	complete := bytes.Count(data, []byte("\n"))
+	for line := 0; line < complete && scanner.Scan(); line++ {
+		clientID, err := clientid.Parse(scanner.Text())
+		if err != nil {
+			return err
+		}
+		c.finished[clientID] = true
+	}
+	return scanner.Err()
 }
 
 func encodeRecord(sender string, seen position, batch []byte) []byte {
