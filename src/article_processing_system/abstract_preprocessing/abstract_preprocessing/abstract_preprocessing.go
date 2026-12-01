@@ -229,7 +229,7 @@ func (p *AbstractPreprocessing) handlePacket(packet external.Packet[inner.Abstra
 
 func (p *AbstractPreprocessing) handleAbstracts(packet external.Packet[inner.Abstract]) error {
 	clientID := packet.ClientID
-	if p.clients.Seen(clientID, packet.Sender, packet.Seq) {
+	if p.clients.Seen(clientID, packet.Sender, packet.Seq, packet.Index) {
 		slog.Info("Discarding duplicated batch", "client", clientID, "sender", packet.Sender, "seq", packet.Seq)
 		return nil
 	}
@@ -255,7 +255,7 @@ func (p *AbstractPreprocessing) handleAbstracts(packet external.Packet[inner.Abs
 	); err != nil {
 		return err
 	}
-	if err := p.clients.Commit(clientID, packet.Sender, packet.Seq, batch.Encode()); err != nil {
+	if err := p.clients.Commit(clientID, packet.Sender, packet.Seq, packet.Index, batch.Encode()); err != nil {
 		return err
 	}
 	p.markSent(clientID, batch)

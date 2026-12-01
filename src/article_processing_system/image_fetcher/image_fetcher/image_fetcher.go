@@ -155,7 +155,7 @@ func (f *ImageFetcher) handleCandidatesPacket(packet external.Packet[inner.Image
 // handleCandidates publishes the results of the batch and persists its counts before it is acked
 func (f *ImageFetcher) handleCandidates(packet external.Packet[inner.ImageCandidateMetadata]) error {
 	clientID := packet.ClientID
-	if f.clients.Seen(clientID, packet.Sender, packet.Seq) {
+	if f.clients.Seen(clientID, packet.Sender, packet.Seq, packet.Index) {
 		slog.Info("Discarding duplicated batch", "client", clientID, "sender", packet.Sender, "seq", packet.Seq)
 		return nil
 	}
@@ -178,7 +178,7 @@ func (f *ImageFetcher) handleCandidates(packet external.Packet[inner.ImageCandid
 	if err := f.resultQueue.Flush(clientID); err != nil {
 		return err
 	}
-	if err := f.clients.Commit(clientID, packet.Sender, packet.Seq, batchCounts.Encode()); err != nil {
+	if err := f.clients.Commit(clientID, packet.Sender, packet.Seq, packet.Index, batchCounts.Encode()); err != nil {
 		return err
 	}
 	f.synchronizer.Sent(clientID, batchCounts.sent)

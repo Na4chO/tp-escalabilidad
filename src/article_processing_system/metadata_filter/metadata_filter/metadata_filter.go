@@ -195,7 +195,7 @@ func (mf *MetadataFilter) handleMetadataPacket(packet external.Packet[inner.Meta
 
 func (mf *MetadataFilter) handleMetadata(packet external.Packet[inner.Metadata]) error {
 	clientID := packet.ClientID
-	if mf.clients.Seen(clientID, packet.Sender, packet.Seq) {
+	if mf.clients.Seen(clientID, packet.Sender, packet.Seq, packet.Index) {
 		slog.Info("Discarding duplicated batch", "client", clientID, "sender", packet.Sender, "seq", packet.Seq)
 		return nil
 	}
@@ -223,7 +223,7 @@ func (mf *MetadataFilter) handleMetadata(packet external.Packet[inner.Metadata])
 	if err := errors.Join(mf.resultQueue.Flush(clientID), mf.imageCandidates.Flush(clientID)); err != nil {
 		return err
 	}
-	if err := mf.clients.Commit(clientID, packet.Sender, packet.Seq, batchCounts.Encode()); err != nil {
+	if err := mf.clients.Commit(clientID, packet.Sender, packet.Seq, packet.Index, batchCounts.Encode()); err != nil {
 		return err
 	}
 	mf.resultsSync.Sent(clientID, batchCounts.results)

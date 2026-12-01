@@ -194,7 +194,7 @@ func (fc *FrequencyCollector) handleSignals() {
 
 func (fc *FrequencyCollector) handleAbstractWords(packet external.Packet[inner.AbstractWords]) error {
 	clientID := packet.ClientID
-	if fc.clients.Seen(clientID, packet.Sender, packet.Seq) {
+	if fc.clients.Seen(clientID, packet.Sender, packet.Seq, packet.Index) {
 		slog.Info("Discarding duplicated batch", "client", clientID, "sender", packet.Sender, "seq", packet.Seq)
 		return nil
 	}
@@ -222,7 +222,7 @@ func (fc *FrequencyCollector) handleAbstractWords(packet external.Packet[inner.A
 	if err != nil {
 		return err
 	}
-	if err := fc.clients.Commit(clientID, packet.Sender, packet.Seq, record); err != nil {
+	if err := fc.clients.Commit(clientID, packet.Sender, packet.Seq, packet.Index, record); err != nil {
 		return err
 	}
 	fc.resultsSync.Sent(clientID, results)
