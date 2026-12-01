@@ -52,6 +52,17 @@ func (b *Batcher[T]) Add(clientID clientid.ID, key string, item T) error {
 	return b.sendBatch(clientID, key, full)
 }
 
+func (b *Batcher[T]) SendAt(clientID clientid.ID, key string, index uint32, item T) error {
+	packet := external.Packet[T]{ClientID: clientID, Count: 1, Items: []T{item}, Index: index}
+	b.mu.Lock()
+	if tag := b.tags[clientID]; tag != nil {
+		packet.Sender = tag.sender
+		packet.Seq = tag.seq
+	}
+	b.mu.Unlock()
+	return b.send(key, packet)
+}
+
 func (b *Batcher[T]) Flush(clientID clientid.ID) error {
 	b.mu.Lock()
 	batches := b.pending[clientID]

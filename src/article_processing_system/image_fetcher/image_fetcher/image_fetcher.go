@@ -165,8 +165,8 @@ func (f *ImageFetcher) handleCandidates(packet external.Packet[inner.ImageCandid
 	f.resultQueue.StartBatch(clientID, f.sender, f.clients.NextSeq(clientID))
 
 	batchCounts := counts{processed: uint32(len(packet.Items))}
-	for _, candidate := range packet.Items {
-		sent, err := f.handleCandidate(clientID, candidate)
+	for i, candidate := range packet.Items {
+		sent, err := f.handleCandidate(clientID, uint32(i), candidate)
 		if err != nil {
 			return err
 		}
@@ -185,8 +185,7 @@ func (f *ImageFetcher) handleCandidates(packet external.Packet[inner.ImageCandid
 	return f.synchronizer.Processed(clientID, batchCounts.processed)
 }
 
-// handleCandidate returns whether the article went to the results: those whose image can't be fetched are skipped
-func (f *ImageFetcher) handleCandidate(clientID clientid.ID, metadata inner.ImageCandidateMetadata) (bool, error) {
+func (f *ImageFetcher) handleCandidate(clientID clientid.ID, position uint32, metadata inner.ImageCandidateMetadata) (bool, error) {
 	if metadata.ImageUrl == "" {
 		return false, nil
 	}
@@ -201,11 +200,11 @@ func (f *ImageFetcher) handleCandidate(clientID clientid.ID, metadata inner.Imag
 		f.imageCache.Put(metadata.ImageUrl, image)
 	}
 
-	return true, f.sendResult(clientID, metadata, image)
+	return true, f.sendResult(clientID, position, metadata, image)
 }
 
-func (f *ImageFetcher) sendResult(clientID clientid.ID, metadata inner.ImageCandidateMetadata, image []byte) error {
-	if err := f.resultQueue.SendData(clientID, inner.QueryResult{
+func (f *ImageFetcher) sendResult(clientID clientid.ID, position uint32, metadata inner.ImageCandidateMetadata, image []byte) error {
+	if err := f.resultQueue.SendDataAt(clientID, position, inner.QueryResult{
 		QueryType: inner.QueryImage,
 		Name:      metadata.Name,
 		Url:       metadata.Url,

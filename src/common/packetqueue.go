@@ -48,6 +48,17 @@ func (q *PacketQueue[T]) SendData(clientID clientid.ID, item T) error {
 	return nil
 }
 
+func (q *PacketQueue[T]) SendDataAt(clientID clientid.ID, index uint32, item T) error {
+	if err := q.batcher.SendAt(clientID, "", index, item); err != nil {
+		return err
+	}
+
+	q.countersMutex.Lock()
+	q.clientTotalSent[clientID]++
+	q.countersMutex.Unlock()
+	return nil
+}
+
 func (q *PacketQueue[T]) StartBatch(clientID clientid.ID, sender string, seq uint64) {
 	q.batcher.StartBatch(clientID, sender, seq)
 }
