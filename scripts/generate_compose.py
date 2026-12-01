@@ -79,7 +79,8 @@ def generate(args):
     server = [
         service("server", "server",
                 ["SERVER_HOST=0.0.0.0", "SERVER_PORT=5678", *node, "SERVER_ID=1",
-                 f"METADATA_FILTER_COUNT={args.metadata_filter}"],
+                 f"METADATA_FILTER_COUNT={args.metadata_filter}",
+                 f"ABSTRACT_PREPROCESSING_COUNT={args.abstract_preprocessing}"],
                 extra='\n    ports:\n      - "5678:5678"'
                       '\n    healthcheck:'
                       '\n      test: ["CMD-SHELL", "netstat -ltn | grep -q :5678"]'

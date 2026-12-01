@@ -19,8 +19,7 @@ type clientState[S State[S]] struct {
 	state      S
 	lastSeen   map[string]uint64
 	walRecords int
-	// batches is how many batches of the client were committed, which numbers the outputs of the node
-	batches uint64
+	batches    uint64
 }
 
 type ClientStates[S State[S]] struct {
@@ -82,8 +81,6 @@ func (c *ClientStates[S]) Seen(clientID clientid.ID, sender string, seq uint64) 
 	return client != nil && seq <= client.lastSeen[sender]
 }
 
-// NextSeq is the seq of the outputs of the next batch of the client: one more than the batches committed. A batch that
-// is processed again after a crash gets the same seq, since it was not committed.
 func (c *ClientStates[S]) NextSeq(clientID clientid.ID) uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()

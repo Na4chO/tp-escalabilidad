@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/Na4chO/tp-escalabilidad/common"
 	clientid "github.com/Na4chO/tp-escalabilidad/common/client_id"
@@ -40,19 +41,7 @@ func (t syncTarget) String() string {
 	}
 }
 
-type sentCounts struct {
-	words     uint32 // sent to the frequency collectors
-	until2020 uint32 // sent to the average calculators
-	from2021  uint32 // sent to the word counters
-}
-
-func (c *sentCounts) add(other sentCounts) {
-	c.words += other.words
-	c.until2020 += other.until2020
-	c.from2021 += other.from2021
-}
-
-func (p *AbstractPreprocessing) markSent(clientID clientid.ID, sent sentCounts) {
+func (p *AbstractPreprocessing) markSent(clientID clientid.ID, sent counts) {
 	p.wordsSync.Sent(clientID, sent.words)
 	p.until2020Sync.Sent(clientID, sent.until2020)
 	p.from2021Sync.Sent(clientID, sent.from2021)
@@ -76,11 +65,9 @@ func (p *AbstractPreprocessing) onSynced(clientID clientid.ID, target syncTarget
 		return
 	}
 
-	if err := p.flush(clientID, target); err != nil {
-		slog.Error("While flushing", "client", clientID, "output", target, "err", err)
-	}
-	if err := syncer.Finished(clientID); err != nil {
-		slog.Error("While sending finished", "client", clientID, "output", target, "err", err)
+	if err := errors.Join(p.flush(clientID, target), syncer.Finished(clientID)); err != nil {
+		slog.Error("While finishing client output, stopping", "client", clientID, "output", target, "err", err)
+		os.Exit(1)
 	}
 
 	p.clearFinishedIfDone(clientID)
@@ -175,7 +162,11 @@ func (p *AbstractPreprocessing) clearFinishedIfDone(clientID clientid.ID) {
 	defer p.mu.Unlock()
 
 	targets := p.finished[clientID]
-	if targets[syncWords] && targets[syncFrom2021] && targets[syncUntil2020] {
-		delete(p.finished, clientID)
+	if !targets[syncWords] || !targets[syncFrom2021] || !targets[syncUntil2020] {
+		return
+	}
+	delete(p.finished, clientID)
+	if err := p.clients.Remove(clientID); err != nil {
+		slog.Error("While removing client state", "client", clientID, "err", err)
 	}
 }

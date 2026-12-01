@@ -9,13 +9,14 @@ import (
 )
 
 type Config struct {
-	ServerID            string
-	ServerHost          string
-	ServerPort          string
-	MomHost             string
-	MomPort             int
-	BatchSize           int
-	MetadataFilterCount int
+	ServerID                   string
+	ServerHost                 string
+	ServerPort                 string
+	MomHost                    string
+	MomPort                    int
+	BatchSize                  int
+	MetadataFilterCount        int
+	AbstractPreprocessingCount int
 }
 
 func NewConfig() (*Config, error) {
@@ -53,13 +54,19 @@ func NewConfig() (*Config, error) {
 		return nil, errors.New("METADATA_FILTER_COUNT environment variable is required and must be a positive number")
 	}
 
+	abstractPreprocessingCount, err := strconv.Atoi(os.Getenv("ABSTRACT_PREPROCESSING_COUNT"))
+	if err != nil || abstractPreprocessingCount < 1 {
+		return nil, errors.New("ABSTRACT_PREPROCESSING_COUNT environment variable is required and must be a positive number")
+	}
+
 	return &Config{
-		ServerID:            serverID,
-		ServerHost:          serverHost,
-		ServerPort:          serverPort,
-		MomHost:             momHost,
-		MomPort:             momPort,
-		BatchSize:           batchSize,
-		MetadataFilterCount: metadataFilterCount,
+		ServerID:                   serverID,
+		ServerHost:                 serverHost,
+		ServerPort:                 serverPort,
+		MomHost:                    momHost,
+		MomPort:                    momPort,
+		BatchSize:                  batchSize,
+		MetadataFilterCount:        metadataFilterCount,
+		AbstractPreprocessingCount: abstractPreprocessingCount,
 	}, nil
 }

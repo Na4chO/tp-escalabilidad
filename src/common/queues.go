@@ -1,7 +1,7 @@
 package common
 
 const (
-	QueueAbstract              = "abstract"
+	ExchangeAbstract           = "abstract"
 	ExchangeAbstractWords      = "abstractWords"
 	QueueAbstractsFrom2021     = "abstractsFrom2021"
 	ExchangeMetadata           = "metadata"

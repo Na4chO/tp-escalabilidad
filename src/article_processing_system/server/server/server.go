@@ -39,7 +39,7 @@ type Server struct {
 	registry      *clientregistry.ClientRegistry
 	handler       *articleHandler.ArticleHandler
 	metadataQueue *common.PartitionedQueue[inner.Metadata]
-	abstractQueue *common.PacketQueue[inner.Abstract]
+	abstractQueue *common.PartitionedQueue[inner.Abstract]
 	resultQueue   *common.PacketQueue[inner.QueryResult]
 	listener      net.Listener
 	running       atomic.Bool
@@ -59,7 +59,7 @@ func NewServer(cfg config.Config) (*Server, error) {
 		return nil, err
 	}
 
-	abstractQueue, err := common.NewPacketQueue[inner.Abstract](common.QueueAbstract, connSettings, cfg.BatchSize)
+	abstractQueue, err := common.NewPartitionedQueue[inner.Abstract](common.ExchangeAbstract, "server_"+cfg.ServerID, cfg.AbstractPreprocessingCount, connSettings, cfg.BatchSize)
 	if err != nil {
 		resultsQueue.Close()
 		metadataQueue.Close()

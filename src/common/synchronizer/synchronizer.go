@@ -42,11 +42,12 @@ func NewSynchronizer(instanceID string, instances int, exchangeName string, stat
 	if err != nil {
 		return nil, err
 	}
+
 	exchange, err := middleware.CreateExchangeMiddleware(exchangeName, []string{syncKey}, connSettings, common.InstanceQueue(exchangeName, instanceID))
 	if err != nil {
 		return nil, fmt.Errorf("creating sync exchange: %w", err)
 	}
-	// Every instance declares the queues of the rest, so that what is published before one of them starts waits for it
+
 	for i := range instances {
 		if err := exchange.DeclareBoundQueue(common.InstanceQueue(exchangeName, strconv.Itoa(i)), syncKey); err != nil {
 			exchange.Close()
@@ -118,7 +119,6 @@ func (s *Synchronizer) EndOfData(clientID clientid.ID, total uint32) error {
 	return s.sendCount(clientID)
 }
 
-// Sent adds count items published downstream for the client
 func (s *Synchronizer) Sent(clientID clientid.ID, count uint32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

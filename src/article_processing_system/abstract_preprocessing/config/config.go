@@ -13,6 +13,7 @@ type Config struct {
 	MomHost                  string
 	MomPort                  int
 	InstanceID               string
+	Instance                 int
 	FrequencyCollectorAmount int
 	AverageCalculatorAmount  int
 	BatchSize                int
@@ -20,6 +21,8 @@ type Config struct {
 	From2021SyncStateDir     string
 	Until2020SyncStateDir    string
 	Instances                int
+	ClientsStateDir          string
+	SnapshotInterval         int
 }
 
 func NewConfig() (*Config, error) {
@@ -34,8 +37,9 @@ func NewConfig() (*Config, error) {
 	}
 
 	instanceID := os.Getenv("INSTANCE_ID")
-	if instanceID == "" {
-		return nil, errors.New("INSTANCE_ID environment variable is required")
+	instance, err := strconv.Atoi(instanceID)
+	if err != nil {
+		return nil, errors.New("INSTANCE_ID environment variable is required and must be a number")
 	}
 
 	frequencyCollectorAmount, err := loadAmount("FREQUENCY_COLLECTOR_AMOUNT")
@@ -63,10 +67,16 @@ func NewConfig() (*Config, error) {
 		return nil, err
 	}
 
+	snapshotInterval, err := loadAmount("SNAPSHOT_INTERVAL")
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
 		MomHost:                  momHost,
 		MomPort:                  momPort,
 		InstanceID:               instanceID,
+		Instance:                 instance,
 		FrequencyCollectorAmount: frequencyCollectorAmount,
 		AverageCalculatorAmount:  averageCalculatorAmount,
 		BatchSize:                batchSize,
@@ -74,6 +84,8 @@ func NewConfig() (*Config, error) {
 		From2021SyncStateDir:     filepath.Join(stateDir, "from_2021_sync"),
 		Until2020SyncStateDir:    filepath.Join(stateDir, "until_2020_sync"),
 		Instances:                instances,
+		ClientsStateDir:          filepath.Join(stateDir, "clients"),
+		SnapshotInterval:         snapshotInterval,
 	}, nil
 }
 

@@ -17,6 +17,7 @@ import (
 	"github.com/Na4chO/tp-escalabilidad/common/external"
 	"github.com/Na4chO/tp-escalabilidad/common/inner"
 	"github.com/Na4chO/tp-escalabilidad/common/middleware"
+	"github.com/Na4chO/tp-escalabilidad/common/persistence"
 	"github.com/Na4chO/tp-escalabilidad/common/synchronizer"
 )
 
@@ -32,15 +33,21 @@ type AbstractPreprocessing struct {
 	wordsSync                *synchronizer.Synchronizer
 	from2021Sync             *synchronizer.Synchronizer
 	until2020Sync            *synchronizer.Synchronizer
-
-	mu       sync.Mutex
-	finished map[clientid.ID]map[syncTarget]bool
+	sender                   string
+	clients                  *persistence.ClientStates[counts]
+	mu                       sync.Mutex
+	finished                 map[clientid.ID]map[syncTarget]bool
 }
 
 func NewAbstractPreprocessing(cfg *config.Config) (*AbstractPreprocessing, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
-	inputQueue, err := common.NewPacketQueue[inner.Abstract](common.QueueAbstract, connSettings, cfg.BatchSize)
+	clients, err := persistence.NewClientStates[counts](cfg.ClientsStateDir, cfg.SnapshotInterval)
+	if err != nil {
+		return nil, err
+	}
+
+	inputQueue, err := common.NewPartitionConsumer[inner.Abstract](common.ExchangeAbstract, cfg.Instance, connSettings, cfg.BatchSize)
 	if err != nil {
 		return nil, err
 	}
@@ -86,6 +93,8 @@ func NewAbstractPreprocessing(cfg *config.Config) (*AbstractPreprocessing, error
 		from2021:                 from2021,
 		frequencyCollectorAmount: cfg.FrequencyCollectorAmount,
 		averageCalculatorAmount:  cfg.AverageCalculatorAmount,
+		sender:                   "abstract_preprocessing_" + cfg.InstanceID,
+		clients:                  clients,
 		finished:                 make(map[clientid.ID]map[syncTarget]bool),
 	}
 
@@ -105,6 +114,18 @@ func NewAbstractPreprocessing(cfg *config.Config) (*AbstractPreprocessing, error
 	if err != nil {
 		_ = p.Close()
 		return nil, fmt.Errorf("creating abstracts until 2020 synchronizer: %w", err)
+	}
+
+	err = p.clients.Recover(func(clientID clientid.ID, total counts) {
+		p.wordsSync.Restore(clientID, total.processed, total.words)
+		p.until2020Sync.Restore(clientID, total.processed, total.until2020)
+		p.from2021Sync.Restore(clientID, total.processed, total.from2021)
+		slog.Info("Client state recovered", "client", clientID, "processed", total.processed,
+			"words", total.words, "until2020", total.until2020, "from2021", total.from2021)
+	})
+	if err != nil {
+		_ = p.Close()
+		return nil, fmt.Errorf("recovering state: %w", err)
 	}
 
 	return p, nil
@@ -191,67 +212,70 @@ func (p *AbstractPreprocessing) handleSignals() {
 	p.Stop()
 }
 
-func (p *AbstractPreprocessing) handlePacket(packet external.Packet[inner.Abstract], ack func(), nack func()) {
+func (p *AbstractPreprocessing) handlePacket(packet external.Packet[inner.Abstract], ack func(), _ func()) {
+	var err error
 	if packet.IsEof {
-		if err := p.handleEOF(packet); err != nil {
-			slog.Error("While handling abstract EOF", "client", packet.ClientID, "err", err)
-			nack()
-			return
-		}
-		ack()
-		return
+		err = p.handleEOF(packet)
+	} else {
+		err = p.handleAbstracts(packet)
 	}
-
-	sent, err := p.handleAbstracts(packet.ClientID, packet.Items)
 	if err != nil {
-		slog.Error("While handling abstracts", "client", packet.ClientID, "err", err)
-		nack()
-		return
-	}
-
-	if err := errors.Join(
-		p.words.Flush(packet.ClientID),
-		p.until2020Counts.Flush(packet.ClientID),
-		p.from2021.Flush(packet.ClientID),
-	); err != nil {
-		slog.Error("While flushing abstract outputs", "client", packet.ClientID, "err", err)
-		nack()
-		return
-	}
-
-	p.markSent(packet.ClientID, sent)
-	if err := p.markProcessed(packet.ClientID, uint32(len(packet.Items))); err != nil {
-		slog.Error("While marking abstracts as processed", "client", packet.ClientID, "err", err)
+		// Revisar que hacer en este caso, si se puede recuperar o no. Por ahora, se detiene el proceso y se sale.
+		slog.Error("While handling packet, stopping", "client", packet.ClientID, "err", err)
+		os.Exit(1)
 	}
 	ack()
 }
 
-func (p *AbstractPreprocessing) handleAbstracts(clientID clientid.ID, batch []inner.Abstract) (sentCounts, error) {
-	var total sentCounts
-	for _, abstract := range batch {
+func (p *AbstractPreprocessing) handleAbstracts(packet external.Packet[inner.Abstract]) error {
+	clientID := packet.ClientID
+	if p.clients.Seen(clientID, packet.Sender, packet.Seq) {
+		slog.Info("Discarding duplicated batch", "client", clientID, "sender", packet.Sender, "seq", packet.Seq)
+		return nil
+	}
+
+	seq := p.clients.NextSeq(clientID)
+	p.words.StartBatch(clientID, p.sender, seq)
+	p.until2020Counts.StartBatch(clientID, p.sender, seq)
+	p.from2021.StartBatch(clientID, p.sender, seq)
+
+	batch := counts{processed: uint32(len(packet.Items))}
+	for _, abstract := range packet.Items {
 		sent, err := p.handleAbstract(clientID, abstract)
 		if err != nil {
-			return sentCounts{}, err
+			return err
 		}
-		total.add(sent)
+		batch = batch.add(sent)
 	}
-	return total, nil
+
+	if err := errors.Join(
+		p.words.Flush(clientID),
+		p.until2020Counts.Flush(clientID),
+		p.from2021.Flush(clientID),
+	); err != nil {
+		return err
+	}
+	if err := p.clients.Commit(clientID, packet.Sender, packet.Seq, batch.Encode()); err != nil {
+		return err
+	}
+	p.markSent(clientID, batch)
+	return p.markProcessed(clientID, batch.processed)
 }
 
-func (p *AbstractPreprocessing) handleAbstract(clientID clientid.ID, abstract inner.Abstract) (sentCounts, error) {
+func (p *AbstractPreprocessing) handleAbstract(clientID clientid.ID, abstract inner.Abstract) (counts, error) {
 	words := extractWords(abstract.Abstract)
 
 	wordGroups, err := p.sendAbstractWords(clientID, abstract.InLanguage, words)
 	if err != nil {
-		return sentCounts{}, err
+		return counts{}, err
 	}
 
 	toUntil2020, toFrom2021, err := p.handleWordCount(clientID, abstract, uint32(len(words)))
 	if err != nil {
-		return sentCounts{}, err
+		return counts{}, err
 	}
 
-	sent := sentCounts{words: wordGroups}
+	sent := counts{words: wordGroups}
 	if toUntil2020 {
 		sent.until2020 = 1
 	}
