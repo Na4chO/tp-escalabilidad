@@ -3,6 +3,8 @@ package calculator
 import (
 	"fmt"
 	"log/slog"
+	"os"
+	"strconv"
 
 	"github.com/Na4chO/tp-escalabilidad/article_processing_system/average_calculator/config"
 	"github.com/Na4chO/tp-escalabilidad/common"
@@ -10,22 +12,28 @@ import (
 	"github.com/Na4chO/tp-escalabilidad/common/external"
 	"github.com/Na4chO/tp-escalabilidad/common/inner"
 	"github.com/Na4chO/tp-escalabilidad/common/middleware"
+	"github.com/Na4chO/tp-escalabilidad/common/persistence"
 )
-
-type clientStats struct {
-	words     uint64
-	abstracts uint64
-	expected  uint64
-	hasEOF    bool
-}
 
 type Calculator struct {
 	input    middleware.Router
 	averages middleware.Router
-	clients  map[clientid.ID]*clientStats
+	sender   string
+	clients  *persistence.ClientStates[stats]
 }
 
 func NewCalculator(cfg *config.Config) (*Calculator, error) {
+	clients, err := persistence.NewClientStates[stats](cfg.ClientsStateDir, cfg.SnapshotInterval)
+	if err != nil {
+		return nil, err
+	}
+	err = clients.Recover(func(clientID clientid.ID, total stats) {
+		slog.Info("Client state recovered", "client", clientID, "words", total.words, "abstracts", total.abstracts)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("recovering state: %w", err)
+	}
+
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 	inputKey := common.PartitionKey(common.ExchangeAbstractsUntil2020, cfg.ID)
 	input, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractsUntil2020, []string{inputKey}, connSettings, inputKey)
@@ -39,7 +47,12 @@ func NewCalculator(cfg *config.Config) (*Calculator, error) {
 		return nil, fmt.Errorf("creating averages exchange: %w", err)
 	}
 
-	return &Calculator{input: input, averages: averages, clients: map[clientid.ID]*clientStats{}}, nil
+	return &Calculator{
+		input:    input,
+		averages: averages,
+		sender:   "average_calculator_" + strconv.Itoa(cfg.ID),
+		clients:  clients,
+	}, nil
 }
 
 func (c *Calculator) Run() error {
@@ -55,61 +68,57 @@ func (c *Calculator) Close() {
 	c.averages.Close()
 }
 
-func (c *Calculator) handlePacket(packet external.Packet[inner.AbstractWordCount], ack func(), nack func()) {
+func (c *Calculator) handlePacket(packet external.Packet[inner.AbstractWordCount], ack func(), _ func()) {
 	var err error
 	if packet.IsEof {
 		err = c.handleEof(packet.ClientID, packet.Total)
 	} else {
-		err = c.handleWordCounts(packet.ClientID, packet.Items)
+		err = c.handleWordCounts(packet)
 	}
 	if err != nil {
-		slog.Error("While handling message", "client", packet.ClientID, "err", err)
-		nack()
-		return
+		slog.Error("While handling packet, stopping", "client", packet.ClientID, "err", err)
+		os.Exit(1)
 	}
 	ack()
 }
 
-func (c *Calculator) handleWordCounts(clientID clientid.ID, batch []inner.AbstractWordCount) error {
-	stats := c.statsFor(clientID)
-	for _, wordCount := range batch {
-		stats.words += uint64(wordCount.Count)
-		stats.abstracts++
-	}
-	return c.sendAverageIfDone(clientID, stats)
-}
-
-func (c *Calculator) handleEof(clientID clientid.ID, total uint32) error {
-	stats := c.statsFor(clientID)
-	stats.expected = uint64(total)
-	stats.hasEOF = true
-	return c.sendAverageIfDone(clientID, stats)
-}
-
-func (c *Calculator) sendAverageIfDone(clientID clientid.ID, stats *clientStats) error {
-	if !stats.hasEOF || stats.abstracts < stats.expected {
+func (c *Calculator) handleWordCounts(packet external.Packet[inner.AbstractWordCount]) error {
+	clientID := packet.ClientID
+	if c.clients.Seen(clientID, packet.Sender, packet.Seq) {
+		slog.Info("Discarding duplicated batch", "client", clientID, "sender", packet.Sender, "seq", packet.Seq)
 		return nil
 	}
 
-	var average float64
-	if stats.abstracts > 0 {
-		average = float64(stats.words) / float64(stats.abstracts)
+	batch := stats{abstracts: uint64(len(packet.Items))}
+	for _, wordCount := range packet.Items {
+		batch.words += uint64(wordCount.Count)
 	}
-	delete(c.clients, clientID)
+	return c.clients.Commit(clientID, packet.Sender, packet.Seq, batch.Encode())
+}
 
-	data, err := external.Packet[inner.Average]{ClientID: clientID, Payload: inner.Average{Average: average}}.Encode()
+func (c *Calculator) handleEof(clientID clientid.ID, expected uint32) error {
+	total := c.clients.State(clientID)
+	if total.abstracts != uint64(expected) {
+		slog.Warn("EOF with a different amount of abstracts", "client", clientID, "abstracts", total.abstracts, "expected", expected)
+	}
+
+	var average float64
+	if total.abstracts > 0 {
+		average = float64(total.words) / float64(total.abstracts)
+	}
+
+	data, err := external.Packet[inner.Average]{
+		ClientID: clientID,
+		Sender:   c.sender,
+		Seq:      c.clients.NextSeq(clientID),
+		Payload:  inner.Average{Average: average},
+	}.Encode()
 	if err != nil {
 		return err
 	}
-	slog.Info("Average calculated", "client", clientID, "average", average)
-	return c.averages.SendTo(common.KeyAverage, middleware.Message{Body: string(data)})
-}
-
-func (c *Calculator) statsFor(clientID clientid.ID) *clientStats {
-	stats, ok := c.clients[clientID]
-	if !ok {
-		stats = &clientStats{}
-		c.clients[clientID] = stats
+	if err := c.averages.SendTo(common.KeyAverage, middleware.Message{Body: string(data)}); err != nil {
+		return err
 	}
-	return stats
+	slog.Info("Average calculated", "client", clientID, "average", average)
+	return c.clients.Remove(clientID)
 }

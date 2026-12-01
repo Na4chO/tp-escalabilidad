@@ -81,6 +81,16 @@ func (c *ClientStates[S]) Seen(clientID clientid.ID, sender string, seq uint64) 
 	return client != nil && seq <= client.lastSeen[sender]
 }
 
+func (c *ClientStates[S]) State(clientID clientid.ID) S {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if client := c.clients[clientID]; client != nil {
+		return client.state
+	}
+	var empty S
+	return empty
+}
+
 func (c *ClientStates[S]) NextSeq(clientID clientid.ID) uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
