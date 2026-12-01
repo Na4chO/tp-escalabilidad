@@ -19,6 +19,7 @@ import (
 	"github.com/Na4chO/tp-escalabilidad/common/external"
 	"github.com/Na4chO/tp-escalabilidad/common/inner"
 	"github.com/Na4chO/tp-escalabilidad/common/middleware"
+	"github.com/Na4chO/tp-escalabilidad/common/persistence"
 	"github.com/Na4chO/tp-escalabilidad/common/synchronizer"
 )
 
@@ -30,44 +31,62 @@ const (
 )
 
 type ImageFetcher struct {
-	resultQueue       *common.PacketQueue[inner.QueryResult]
-	imageCandidatesEx middleware.Router
-	synchronizer      *synchronizer.Synchronizer
-	imageCache        *ImageCache
-	running           atomic.Bool
-	userAgent         string
-	httpClient        *http.Client
-	downloadRateMbps  float64
+	resultQueue      *common.PacketQueue[inner.QueryResult]
+	candidates       *common.PacketQueue[inner.ImageCandidateMetadata]
+	synchronizer     *synchronizer.Synchronizer
+	imageCache       *ImageCache
+	running          atomic.Bool
+	userAgent        string
+	httpClient       *http.Client
+	downloadRateMbps float64
+	sender           string
+	clients          *persistence.ClientStates[counts]
 }
 
 func NewImageFetcher(cfg *config.Config) (*ImageFetcher, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
-	imageCandidatesEx, err := middleware.CreateExchangeMiddleware(common.ExchangeImageCandidates, "", []string{fmt.Sprintf("img-%d", cfg.Partition)}, connSettings)
+	clients, err := persistence.NewClientStates[counts](cfg.ClientsStateDir, cfg.SnapshotInterval)
+	if err != nil {
+		return nil, err
+	}
+
+	candidates, err := common.NewPartitionConsumer[inner.ImageCandidateMetadata](common.ExchangeImageCandidates, cfg.Partition, connSettings, 1)
 	if err != nil {
 		return nil, err
 	}
 
 	resultQueue, err := common.NewPacketQueue[inner.QueryResult](common.QueueQueryResult, connSettings, common.ResultsBatchSize)
 	if err != nil {
-		imageCandidatesEx.Close()
+		candidates.Close()
 		return nil, err
 	}
 
 	f := &ImageFetcher{
-		resultQueue:       resultQueue,
-		imageCandidatesEx: imageCandidatesEx,
-		imageCache:        NewImageCache(cfg.ImageCacheSize),
-		userAgent:         cfg.UserAgent,
-		downloadRateMbps:  cfg.DownloadRateMbps,
-		httpClient:        &http.Client{Timeout: 30 * time.Second},
+		resultQueue:      resultQueue,
+		candidates:       candidates,
+		imageCache:       NewImageCache(cfg.ImageCacheSize),
+		userAgent:        cfg.UserAgent,
+		downloadRateMbps: cfg.DownloadRateMbps,
+		httpClient:       &http.Client{Timeout: 30 * time.Second},
+		sender:           "image_fetcher_" + strconv.Itoa(cfg.Partition),
+		clients:          clients,
 	}
 
 	f.synchronizer, err = synchronizer.NewSynchronizer(strconv.Itoa(cfg.Partition), cfg.Instances, syncExchange, cfg.SyncStateDir, connSettings, f.onSynced, f.onFinished)
 	if err != nil {
-		imageCandidatesEx.Close()
+		candidates.Close()
 		resultQueue.Close()
 		return nil, err
+	}
+
+	err = f.clients.Recover(func(clientID clientid.ID, total counts) {
+		f.synchronizer.Restore(clientID, total.processed, total.sent)
+		slog.Info("Client state recovered", "client", clientID, "processed", total.processed, "sent", total.sent)
+	})
+	if err != nil {
+		f.closeMiddlewares()
+		return nil, fmt.Errorf("recovering state: %w", err)
 	}
 
 	f.running.Store(true)
@@ -78,7 +97,7 @@ func (f *ImageFetcher) Run() error {
 	go f.handleSignals()
 
 	errs := make(chan error, 2)
-	go func() { errs <- f.imageCandidatesEx.StartConsuming(f.handleImageCandidatesMessage) }()
+	go func() { errs <- f.candidates.StartConsuming(f.handleCandidatesPacket) }()
 	go func() { errs <- f.synchronizer.StartConsuming() }()
 
 	var firstErr error
@@ -97,7 +116,7 @@ func (f *ImageFetcher) Run() error {
 }
 
 func (f *ImageFetcher) stop() {
-	f.imageCandidatesEx.StopConsuming()
+	f.candidates.StopConsuming()
 	f.synchronizer.StopConsuming()
 }
 
@@ -112,56 +131,75 @@ func (f *ImageFetcher) handleSignals() {
 
 func (f *ImageFetcher) closeMiddlewares() error {
 	return errors.Join(
-		f.imageCandidatesEx.Close(),
+		f.candidates.Close(),
 		f.synchronizer.Close(),
 		f.resultQueue.Close(),
 	)
 }
 
-func (f *ImageFetcher) handleImageCandidatesMessage(msg middleware.Message, ack func(), nack func()) {
-	packet, err := external.DecodePacket[inner.ImageCandidateMetadata]([]byte(msg.Body))
-	if err != nil {
-		slog.Error("While decoding image candidate packet", "err", err)
-		nack()
-		return
-	}
-
+func (f *ImageFetcher) handleCandidatesPacket(packet external.Packet[inner.ImageCandidateMetadata], ack func(), _ func()) {
+	var err error
 	if packet.IsEof {
 		err = f.synchronizer.EndOfData(packet.ClientID, packet.Total)
 	} else {
-		err = f.handleCandidates(packet.ClientID, packet.Items)
+		err = f.handleCandidates(packet)
 	}
 	if err != nil {
-		slog.Error("While handling image candidate", "client", packet.ClientID, "isEOF", packet.IsEof, "err", err)
-		nack()
-		return
+		// Without the ack rabbit delivers the packet again once the watchdog revives the node
+		slog.Error("While handling packet, stopping", "client", packet.ClientID, "err", err)
+		os.Exit(1)
 	}
 	ack()
 }
 
-func (f *ImageFetcher) handleCandidates(clientID clientid.ID, batch []inner.ImageCandidateMetadata) (err error) {
-	defer func() { err = errors.Join(err, f.synchronizer.Processed(clientID, uint32(len(batch)))) }()
-	for _, candidate := range batch {
-		err = errors.Join(err, f.handleCandidate(clientID, candidate))
+// handleCandidates publishes the results of the batch and persists its counts before it is acked
+func (f *ImageFetcher) handleCandidates(packet external.Packet[inner.ImageCandidateMetadata]) error {
+	clientID := packet.ClientID
+	if f.clients.Seen(clientID, packet.Sender, packet.Seq) {
+		slog.Info("Discarding duplicated batch", "client", clientID, "sender", packet.Sender, "seq", packet.Seq)
+		return nil
 	}
-	return err
+
+	// The results carry the seq of the input, so they come out the same if the batch is processed again
+	f.resultQueue.StartBatch(clientID, f.sender, packet.Seq)
+
+	batchCounts := counts{processed: uint32(len(packet.Items))}
+	for _, candidate := range packet.Items {
+		sent, err := f.handleCandidate(clientID, candidate)
+		if err != nil {
+			return err
+		}
+		if sent {
+			batchCounts.sent++
+		}
+	}
+
+	if err := f.resultQueue.Flush(clientID); err != nil {
+		return err
+	}
+	if err := f.clients.Commit(clientID, packet.Sender, packet.Seq, batchCounts.Encode()); err != nil {
+		return err
+	}
+	return f.synchronizer.Processed(clientID, batchCounts.processed)
 }
 
-func (f *ImageFetcher) handleCandidate(clientID clientid.ID, metadata inner.ImageCandidateMetadata) (err error) {
+// handleCandidate returns whether the article went to the results: those whose image can't be fetched are skipped
+func (f *ImageFetcher) handleCandidate(clientID clientid.ID, metadata inner.ImageCandidateMetadata) (bool, error) {
 	if metadata.ImageUrl == "" {
-		return nil
+		return false, nil
 	}
 
 	image, ok := f.imageCache.Get(metadata.ImageUrl)
 	if !ok {
+		var err error
 		if image, err = f.fetchImage(metadata.ImageUrl); err != nil {
 			slog.Warn("Skipping article, could not fetch image", "url", metadata.Url, "image", metadata.ImageUrl, "err", err)
-			return nil
+			return false, nil
 		}
 		f.imageCache.Put(metadata.ImageUrl, image)
 	}
 
-	return f.sendResult(clientID, metadata, image)
+	return true, f.sendResult(clientID, metadata, image)
 }
 
 func (f *ImageFetcher) sendResult(clientID clientid.ID, metadata inner.ImageCandidateMetadata, image []byte) error {
@@ -178,11 +216,13 @@ func (f *ImageFetcher) sendResult(clientID clientid.ID, metadata inner.ImageCand
 }
 
 func (f *ImageFetcher) onSynced(clientID clientid.ID) {
-	if err := f.resultQueue.Flush(clientID); err != nil {
-		slog.Error("While flushing results", "client", clientID, "err", err)
+	if err := errors.Join(f.resultQueue.Flush(clientID), f.synchronizer.Finished(clientID)); err != nil {
+		// Nothing of the client is removed: once revived, the synchronizer resumes its closing
+		slog.Error("While finishing client, stopping", "client", clientID, "err", err)
+		os.Exit(1)
 	}
-	if err := f.synchronizer.Finished(clientID); err != nil {
-		slog.Error("While sending finished", "client", clientID, "err", err)
+	if err := f.clients.Remove(clientID); err != nil {
+		slog.Error("While removing client state", "client", clientID, "err", err)
 	}
 }
 

@@ -39,19 +39,15 @@ type MetadataFilter struct {
 	imageSync         *synchronizer.Synchronizer
 	mu                sync.Mutex
 	finished          map[clientid.ID]map[syncTarget]bool
-	lastSeen          map[clientid.ID]map[string]uint64
-	totals            map[clientid.ID]counts
-	walRecords        map[clientid.ID]int
-	snapshotInterval  int
 	imgFetcherCount   int
 	sender            string
-	store             *persistence.Store
+	clients           *persistence.ClientStates[counts]
 }
 
 func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
-	store, err := persistence.NewStore(cfg.ClientsStateDir)
+	clients, err := persistence.NewClientStates[counts](cfg.ClientsStateDir, cfg.SnapshotInterval)
 	if err != nil {
 		return nil, err
 	}
@@ -67,6 +63,11 @@ func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 		return nil, err
 	}
 
+	if err := common.DeclarePartitions(common.ExchangeImageCandidates, cfg.ImageFetcherCount, connSettings); err != nil {
+		metadataQueue.Close()
+		resultQueue.Close()
+		return nil, err
+	}
 	imageCandidatesEx, err := middleware.CreateExchangeMiddleware(common.ExchangeImageCandidates, "", nil, connSettings)
 	if err != nil {
 		metadataQueue.Close()
@@ -80,13 +81,9 @@ func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 		imageCandidates:   common.NewBatcher(cfg.BatchSize, common.ExchangeSender[inner.ImageCandidateMetadata](imageCandidatesEx)),
 		resultQueue:       resultQueue,
 		finished:          make(map[clientid.ID]map[syncTarget]bool),
-		lastSeen:          map[clientid.ID]map[string]uint64{},
-		totals:            map[clientid.ID]counts{},
-		walRecords:        map[clientid.ID]int{},
-		snapshotInterval:  cfg.SnapshotInterval,
 		sender:            "metadata_filter_" + cfg.InstanceID,
 		imgFetcherCount:   cfg.ImageFetcherCount,
-		store:             store,
+		clients:           clients,
 	}
 	mf.running.Store(true)
 
@@ -102,7 +99,12 @@ func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 		return nil, err
 	}
 
-	if err := mf.recover(); err != nil {
+	err = mf.clients.Recover(func(clientID clientid.ID, total counts) {
+		mf.resultsSync.Restore(clientID, total.processed, total.results)
+		mf.imageSync.Restore(clientID, total.processed, total.images)
+		slog.Info("Client state recovered", "client", clientID, "processed", total.processed, "results", total.results, "images", total.images)
+	})
+	if err != nil {
 		mf.closeMiddlewares()
 		return nil, fmt.Errorf("recovering state: %w", err)
 	}
@@ -192,7 +194,7 @@ func (mf *MetadataFilter) handleMetadataPacket(packet external.Packet[inner.Meta
 
 func (mf *MetadataFilter) handleMetadata(packet external.Packet[inner.Metadata]) error {
 	clientID := packet.ClientID
-	if mf.seen(clientID, packet.Sender, packet.Seq) {
+	if mf.clients.Seen(clientID, packet.Sender, packet.Seq) {
 		slog.Info("Discarding duplicated batch", "client", clientID, "sender", packet.Sender, "seq", packet.Seq)
 		return nil
 	}
@@ -217,12 +219,7 @@ func (mf *MetadataFilter) handleMetadata(packet external.Packet[inner.Metadata])
 	if err := errors.Join(mf.resultQueue.Flush(clientID), mf.imageCandidates.Flush(clientID)); err != nil {
 		return err
 	}
-	batch := record{sender: packet.Sender, seq: packet.Seq, counts: batchCounts}
-	if err := mf.store.Append(clientID.String(), batch.encode()); err != nil {
-		return err
-	}
-	mf.markSeen(clientID, packet.Sender, packet.Seq)
-	if err := mf.addBatch(clientID, batchCounts); err != nil {
+	if err := mf.clients.Commit(clientID, packet.Sender, packet.Seq, batchCounts.Encode()); err != nil {
 		return err
 	}
 	return mf.markProcessed(clientID, batchCounts.processed)
@@ -290,7 +287,7 @@ func (mf *MetadataFilter) sendImageCandidatesEOF(clientID clientid.ID, total uin
 }
 
 func imageKey(partition int) string {
-	return fmt.Sprintf("img-%d", partition)
+	return common.PartitionKey(common.ExchangeImageCandidates, partition)
 }
 
 func parseDateModified(value string) (time.Time, bool) {

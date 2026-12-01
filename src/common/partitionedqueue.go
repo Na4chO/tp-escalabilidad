@@ -21,11 +21,8 @@ type PartitionedQueue[T any] struct {
 }
 
 func NewPartitionedQueue[T any](exchange string, sender string, partitions int, settings middleware.ConnSettings, batchSize int) (*PartitionedQueue[T], error) {
-	for i := range partitions {
-		key := PartitionKey(exchange, i)
-		if err := middleware.DeclareQueue(exchange, key, []string{key}, settings); err != nil {
-			return nil, err
-		}
+	if err := DeclarePartitions(exchange, partitions, settings); err != nil {
+		return nil, err
 	}
 	router, err := middleware.CreateExchangeMiddleware(exchange, "", nil, settings)
 	if err != nil {
@@ -42,6 +39,16 @@ func NewPartitionedQueue[T any](exchange string, sender string, partitions int, 
 	}
 	q.batcher = NewBatcher(batchSize, func(_ string, packet external.Packet[T]) error { return q.sendBatch(packet) })
 	return q, nil
+}
+
+func DeclarePartitions(exchange string, partitions int, settings middleware.ConnSettings) error {
+	for i := range partitions {
+		key := PartitionKey(exchange, i)
+		if err := middleware.DeclareQueue(exchange, key, []string{key}, settings); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func NewPartitionConsumer[T any](exchange string, partition int, settings middleware.ConnSettings, batchSize int) (*PacketQueue[T], error) {
