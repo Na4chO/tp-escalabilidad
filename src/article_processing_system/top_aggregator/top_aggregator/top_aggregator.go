@@ -169,7 +169,7 @@ func (ta *TopAggregator) finishIfComplete(clientID clientid.ID) error {
 	if err := ta.resultQueue.SendData(clientID, inner.QueryResult{QueryType: inner.QueryTopWords, TopWords: top}); err != nil {
 		return fmt.Errorf("sending top: %w", err)
 	}
-	if err := ta.resultQueue.SendEOFWithPayload(clientID, inner.QueryResult{QueryType: inner.QueryTopWords}); err != nil {
+	if err := ta.resultQueue.SendEOF(clientID, 1, inner.QueryResult{QueryType: inner.QueryTopWords}); err != nil {
 		return fmt.Errorf("sending top EOF: %w", err)
 	}
 	if err := ta.clients.MarkDone(clientID, resultsOutput); err != nil {

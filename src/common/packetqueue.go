@@ -1,18 +1,14 @@
 package common
 
 import (
-	"sync"
-
 	clientid "github.com/Na4chO/tp-escalabilidad/common/client_id"
 	"github.com/Na4chO/tp-escalabilidad/common/external"
 	"github.com/Na4chO/tp-escalabilidad/common/middleware"
 )
 
 type PacketQueue[T any] struct {
-	mw              middleware.Middleware
-	batcher         *Batcher[T]
-	clientTotalSent map[clientid.ID]uint32
-	countersMutex   sync.Mutex
+	mw      middleware.Middleware
+	batcher *Batcher[T]
 }
 
 func NewPacketQueue[T any](queueName string, settings middleware.ConnSettings, batchSize int) (*PacketQueue[T], error) {
@@ -24,7 +20,7 @@ func NewPacketQueue[T any](queueName string, settings middleware.ConnSettings, b
 }
 
 func newPacketQueue[T any](mw middleware.Middleware, batchSize int) *PacketQueue[T] {
-	q := &PacketQueue[T]{mw: mw, clientTotalSent: make(map[clientid.ID]uint32)}
+	q := &PacketQueue[T]{mw: mw}
 	q.batcher = NewBatcher(batchSize, func(_ string, packet external.Packet[T]) error { return q.Send(packet) })
 	return q
 }
@@ -38,25 +34,11 @@ func (q *PacketQueue[T]) Send(packet external.Packet[T]) error {
 }
 
 func (q *PacketQueue[T]) SendData(clientID clientid.ID, item T) error {
-	if err := q.batcher.Add(clientID, "", item); err != nil {
-		return err
-	}
-
-	q.countersMutex.Lock()
-	q.clientTotalSent[clientID]++
-	q.countersMutex.Unlock()
-	return nil
+	return q.batcher.Add(clientID, "", item)
 }
 
 func (q *PacketQueue[T]) SendDataAt(clientID clientid.ID, index uint32, item T) error {
-	if err := q.batcher.SendAt(clientID, "", index, item); err != nil {
-		return err
-	}
-
-	q.countersMutex.Lock()
-	q.clientTotalSent[clientID]++
-	q.countersMutex.Unlock()
-	return nil
+	return q.batcher.SendAt(clientID, "", index, item)
 }
 
 func (q *PacketQueue[T]) StartBatch(clientID clientid.ID, sender string, seq uint64) {
@@ -69,39 +51,18 @@ func (q *PacketQueue[T]) Flush(clientID clientid.ID) error {
 
 func (q *PacketQueue[T]) Discard(clientID clientid.ID) {
 	q.batcher.Discard(clientID)
-
-	q.countersMutex.Lock()
-	delete(q.clientTotalSent, clientID)
-	q.countersMutex.Unlock()
 }
 
-func (q *PacketQueue[T]) SendEOF(clientID clientid.ID) error {
-	var payload T
-	return q.SendEOFWithPayload(clientID, payload)
-}
-
-func (q *PacketQueue[T]) SendEOFWithPayload(clientID clientid.ID, payload T) error {
+func (q *PacketQueue[T]) SendEOF(clientID clientid.ID, total uint32, payload T) error {
 	if err := q.Flush(clientID); err != nil {
 		return err
 	}
-
-	q.countersMutex.Lock()
-	total := q.clientTotalSent[clientID]
-	q.countersMutex.Unlock()
-
-	if err := q.Send(external.Packet[T]{
+	return q.Send(external.Packet[T]{
 		ClientID: clientID,
 		IsEof:    true,
 		Total:    total,
 		Payload:  payload,
-	}); err != nil {
-		return err
-	}
-
-	q.countersMutex.Lock()
-	delete(q.clientTotalSent, clientID)
-	q.countersMutex.Unlock()
-	return nil
+	})
 }
 
 func (q *PacketQueue[T]) StartConsuming(callback func(packet external.Packet[T], ack func(), nack func())) error {
