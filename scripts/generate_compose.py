@@ -5,6 +5,7 @@
       [--batch-size N] [--output FILE]
 
 The server, rabbitmq, the 2 image fetchers and the 3 watchdogs are fixed.
+The chaos_monkey service is only started with `docker compose --profile chaos`.
 """
 
 import argparse
@@ -22,6 +23,15 @@ WATCHDOGS = 3
 # Watchdogs are named <prefix>_<id>; each one builds the names of the others from these
 WATCHDOG_PREFIX = "watchdog"
 USER_AGENT = "SistemasDistribuidos-Grupo29/1.0 (https://github.com/Na4chO/tp-escalabilidad)"
+# Chaos monkey settings; each one can be overridden with an environment variable of the same name
+CHAOS_DEFAULTS = {
+    "CHAOS_MODE": "off",
+    "CHAOS_MIN_INTERVAL": "10s",
+    "CHAOS_MAX_INTERVAL": "15s",
+    "CHAOS_DELAY": "20s",
+    "CHAOS_EXCLUDE": "",
+    "CHAOS_SEED": "",
+}
 
 
 def service(name, node, environment, extra=""):
@@ -80,6 +90,26 @@ def watchdog(i, nodes):
     return "\n".join(lines) + "\n"
 
 
+def chaos_monkey(targets):
+    """Kills targets with `docker kill`"""
+    lines = [
+        "  chaos_monkey:",
+        "    build:",
+        "      context: ./src",
+        "      dockerfile: chaos_monkey/Dockerfile",
+        "    container_name: chaos_monkey",
+        "    profiles:",
+        "      - chaos",
+        "    volumes:",
+        "      - /var/run/docker.sock:/var/run/docker.sock",
+        "    depends_on:",
+    ] + [line for name in targets for line in (f"      {name}:", "        condition: service_started")] + [
+        "    environment:",
+        f"      - HEALTH_PORT={HEALTH_PORT}",
+        f"      - CHAOS_TARGETS={','.join(targets)}",
+    ] + [f"      - {variable}=${{{variable}:-{default}}}" for variable, default in CHAOS_DEFAULTS.items()]
+    return "\n".join(lines) + "\n"
+
 def generate(args):
     # Every node gets the broker and the max items per message
     node = [*MOM, f"BATCH_SIZE={args.batch_size}"]
@@ -110,7 +140,9 @@ def generate(args):
                   lambda i: [*node, f"ID={i}"]),
         *replicas("abstract_word_counter", args.word_counter, lambda i: [*node, f"INSTANCE_ID={i}"]),
     ]
-    services = [*server, *pipeline, *watchdogs(container_names(pipeline)), RABBITMQ]
+    watchdog_services = watchdogs(container_names(pipeline))
+    chaos_targets = container_names(pipeline) + container_names(watchdog_services)
+    services = [*server, *pipeline, *watchdog_services, chaos_monkey(chaos_targets), RABBITMQ]
     return "services:\n" + "\n".join(services)
 
 

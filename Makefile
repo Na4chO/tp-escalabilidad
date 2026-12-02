@@ -12,6 +12,7 @@ build:
 	cd src && go build -o bin/average_calculator ./article_processing_system/average_calculator
 	cd src && go build -o bin/abstract_word_counter ./article_processing_system/abstract_word_counter
 	cd src && go build -o bin/watchdog ./watchdog
+	cd src && go build -o bin/chaos_monkey ./chaos_monkey
 .PHONY: build
 
 check:
@@ -27,6 +28,11 @@ FREQUENCY_COLLECTOR ?= 3
 TOP_AGGREGATOR ?= 3
 AVERAGE_CALCULATOR ?= 3
 WORD_COUNTER ?= 3
+
+CHAOS ?= off
+COMPOSE_CHAOS = docker compose --profile chaos
+start_chaos = CHAOS_MODE=$(1) $(COMPOSE_CHAOS) up --build --detach --no-deps chaos_monkey
+CHAOS_SUMMARY = $(COMPOSE_CHAOS) logs --no-log-prefix chaos_monkey | grep -E "Chaos monkey started|Killed|Survivor|Massive crash done|While killing"
 
 compose:
 	python3 scripts/generate_compose.py --batch-size $(BATCH_SIZE) --metadata-filter $(METADATA_FILTER) \
@@ -73,31 +79,62 @@ client:
 .PHONY: client
 
 test:
+	@case "$(CHAOS)" in off|interval|massive) ;; *) echo "CHAOS must be off, interval or massive, got '$(CHAOS)'"; exit 1;; esac
 	mkdir -p output
 	rm -rf output/client_run_*
 	@set +e; \
 	COMPOSE_HTTP_TIMEOUT=300 docker compose up --build --remove-orphans --detach --wait; system=$$?; \
+	if [ $$system -eq 0 ] && [ "$(CHAOS)" != "off" ]; then \
+		$(call start_chaos,$(CHAOS)); system=$$?; \
+	fi; \
 	if [ $$system -ne 0 ]; then \
-		docker compose stop -t 5; \
-		docker compose down -v; \
+		$(COMPOSE_CHAOS) stop -t 5; \
+		$(COMPOSE_CHAOS) down -v; \
 		exit 1; \
 	fi; \
 	docker compose logs --follow server & server_logs=$$!; \
 	WAIT=1 scripts/run_clients.sh $(N); clients=$$?; \
 	kill $$server_logs; \
+	if [ "$(CHAOS)" != "off" ]; then \
+		$(COMPOSE_CHAOS) stop -t 5 chaos_monkey; \
+		echo "Chaos monkey ($(CHAOS)):"; \
+		$(CHAOS_SUMMARY); \
+	fi; \
 	$(VERIFY_CMD); verify=$$?; \
-	docker compose stop -t 5; \
-	docker compose down -v; \
+	$(COMPOSE_CHAOS) stop -t 5; \
+	$(COMPOSE_CHAOS) down -v; \
 	if [ $$clients -eq 0 ]; then echo "Clients: OK"; else echo "Clients: FAIL"; fi; \
 	if [ $$verify -eq 0 ]; then echo "Verification: OK"; else echo "Verification: FAIL"; fi; \
 	[ $$clients -eq 0 ] && [ $$verify -eq 0 ]
 .PHONY: test
 
 down:
-	docker compose stop -t 5
-	docker compose down -v
+	$(COMPOSE_CHAOS) stop -t 5
+	$(COMPOSE_CHAOS) down -v
 .PHONY: down
 
 logs:
-	docker compose logs
+	$(COMPOSE_CHAOS) logs
 .PHONY: logs
+
+chaos-test:
+	$(MAKE) test CHAOS=interval
+.PHONY: chaos-test
+
+chaos-massive-test:
+	$(MAKE) test CHAOS=massive
+.PHONY: chaos-massive-test
+
+chaos:
+	$(call start_chaos,interval)
+.PHONY: chaos
+
+chaos-massive:
+	$(call start_chaos,massive)
+.PHONY: chaos-massive
+
+chaos-stop:
+	$(COMPOSE_CHAOS) stop -t 5 chaos_monkey
+	-@$(CHAOS_SUMMARY)
+	$(COMPOSE_CHAOS) rm --force chaos_monkey
+.PHONY: chaos-stop
