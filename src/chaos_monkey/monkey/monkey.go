@@ -11,6 +11,8 @@ import (
 	"github.com/Na4chO/tp-escalabilidad/common/docker"
 )
 
+const watchdogGroup = "watchdog"
+
 type Monkey struct {
 	cfg    *config.Config
 	groups []group
@@ -76,7 +78,7 @@ func (m *Monkey) killOne() {
 	for _, i := range m.rng.Perm(len(m.groups)) {
 		g := m.groups[i]
 		alive := aliveMembers(g, m.cfg.HealthPort, m.cfg.PingTimeout)
-		if len(alive) < 2 {
+		if len(alive) <= keepAlive(g) {
 			continue
 		}
 
@@ -88,7 +90,7 @@ func (m *Monkey) killOne() {
 		slog.Info("Killed", "container", victim, "group", g.name, "alive_before", len(alive))
 		return
 	}
-	slog.Warn("No group has 2 alive members, nothing was killed")
+	slog.Warn("No group has members that can be killed, nothing was killed")
 }
 
 func (m *Monkey) runMassiveCrash() {
@@ -100,8 +102,11 @@ func (m *Monkey) runMassiveCrash() {
 			continue
 		}
 
-		survivor := m.rng.IntN(len(alive))
-		slog.Info("Survivor", "container", alive[survivor], "group", g.name)
+		survivor := -1
+		if keepAlive(g) > 0 {
+			survivor = m.rng.IntN(len(alive))
+			slog.Info("Survivor", "container", alive[survivor], "group", g.name)
+		}
 		for i, member := range alive {
 			if i != survivor {
 				victims = append(victims, victim{container: member, group: g.name})
@@ -132,6 +137,13 @@ func (m *Monkey) runMassiveCrash() {
 		}
 	}
 	slog.Info("Massive crash done", "killed", count, "failed", len(victims)-count)
+}
+
+func keepAlive(g group) int {
+	if g.name == watchdogGroup {
+		return 1
+	}
+	return 0
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {
