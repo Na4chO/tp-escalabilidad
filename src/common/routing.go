@@ -17,9 +17,16 @@ func InstanceQueue(exchange string, instanceID string) string {
 	return fmt.Sprintf("%s_%s", exchange, instanceID)
 }
 
-func DeclarePartitionQueues(exchange middleware.Router, prefix string, partitions int) error {
+func PartitionKeys(prefix string, partitions int) []string {
+	keys := make([]string, 0, max(partitions, 0))
 	for partition := range partitions {
-		key := PartitionKey(prefix, partition)
+		keys = append(keys, PartitionKey(prefix, partition))
+	}
+	return keys
+}
+
+func DeclarePartitionQueues(exchange middleware.Router, prefix string, partitions int) error {
+	for _, key := range PartitionKeys(prefix, partitions) {
 		if err := exchange.DeclareBoundQueue(key, key); err != nil {
 			return fmt.Errorf("declaring partition queue %s: %w", key, err)
 		}

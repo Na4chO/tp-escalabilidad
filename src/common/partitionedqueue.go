@@ -15,9 +15,13 @@ type PartitionedQueue[T any] struct {
 	partitions int
 	batcher    *Batcher[T]
 	mu         sync.Mutex
-	next       map[clientid.ID]int
-	seqs       map[clientid.ID]uint64
-	sent       map[clientid.ID]uint32
+	clients    map[clientid.ID]*partitionedClient
+}
+
+type partitionedClient struct {
+	next int
+	seq  uint64
+	sent uint32
 }
 
 func NewPartitionedQueue[T any](exchange string, sender string, partitions int, settings middleware.ConnSettings, batchSize int) (*PartitionedQueue[T], error) {
@@ -34,9 +38,7 @@ func NewPartitionedQueue[T any](exchange string, sender string, partitions int, 
 		name:       exchange,
 		sender:     sender,
 		partitions: partitions,
-		next:       map[clientid.ID]int{},
-		seqs:       map[clientid.ID]uint64{},
-		sent:       map[clientid.ID]uint32{},
+		clients:    map[clientid.ID]*partitionedClient{},
 	}
 	q.batcher = NewBatcher(batchSize, func(_ string, packet external.Packet[T]) error { return q.sendBatch(packet) })
 	return q, nil
@@ -53,7 +55,7 @@ func NewPartitionConsumer[T any](exchange string, partition int, settings middle
 
 func (q *PartitionedQueue[T]) SendData(clientID clientid.ID, item T) error {
 	q.mu.Lock()
-	q.sent[clientID]++
+	q.client(clientID).sent++
 	q.mu.Unlock()
 	return q.batcher.Add(clientID, "", item)
 }
@@ -64,14 +66,22 @@ func (q *PartitionedQueue[T]) SendEOF(clientID clientid.ID) error {
 	}
 
 	q.mu.Lock()
-	total := q.sent[clientID]
-	delete(q.sent, clientID)
-	delete(q.next, clientID)
-	delete(q.seqs, clientID)
+	total := q.client(clientID).sent
+	delete(q.clients, clientID)
 	q.mu.Unlock()
 
 	eof := external.Packet[T]{ClientID: clientID, Sender: q.sender, IsEof: true, Total: total}
 	return q.send(ClientPartition(clientID, q.partitions), eof)
+}
+
+func (q *PartitionedQueue[T]) SendTerminate(clientID clientid.ID) error {
+	q.batcher.Discard(clientID)
+
+	q.mu.Lock()
+	delete(q.clients, clientID)
+	q.mu.Unlock()
+
+	return BroadcastTerminate(q.exchange, q.name, q.partitions, clientID)
 }
 
 func (q *PartitionedQueue[T]) Close() error {
@@ -80,13 +90,23 @@ func (q *PartitionedQueue[T]) Close() error {
 
 func (q *PartitionedQueue[T]) sendBatch(packet external.Packet[T]) error {
 	q.mu.Lock()
-	partition := q.next[packet.ClientID]
-	q.next[packet.ClientID] = (partition + 1) % q.partitions
-	q.seqs[packet.ClientID]++
+	client := q.client(packet.ClientID)
+	partition := client.next
+	client.next = (partition + 1) % q.partitions
+	client.seq++
 	packet.Sender = q.sender
-	packet.Seq = q.seqs[packet.ClientID]
+	packet.Seq = client.seq
 	q.mu.Unlock()
 	return q.send(partition, packet)
+}
+
+func (q *PartitionedQueue[T]) client(clientID clientid.ID) *partitionedClient {
+	client := q.clients[clientID]
+	if client == nil {
+		client = &partitionedClient{}
+		q.clients[clientID] = client
+	}
+	return client
 }
 
 func (q *PartitionedQueue[T]) send(partition int, packet external.Packet[T]) error {

@@ -229,6 +229,18 @@ func (c *ClientStates[S]) MarkDone(clientID clientid.ID, output string) error {
 	return c.store.Remove(clientID.String())
 }
 
+func (c *ClientStates[S]) Terminate(clientID clientid.ID) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, output := range c.finished.outputs {
+		if err := c.finished.mark(clientID, output); err != nil {
+			return fmt.Errorf("marking output %s as finished: %w", output, err)
+		}
+	}
+	delete(c.clients, clientID)
+	return c.store.Remove(clientID.String())
+}
+
 func encodeRecord(sender string, seen position, batch []byte) []byte {
 	return append(fmt.Appendf(nil, "%s %d %d\n", sender, seen.seq, seen.index), batch...)
 }

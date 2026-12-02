@@ -88,6 +88,9 @@ func (s *Synchronizer) Processed(clientID clientid.ID, count uint32) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.output.Done(clientID) {
+		return nil
+	}
 	client := s.client(clientID)
 	client.processed += count
 	if !client.closing {
@@ -101,6 +104,9 @@ func (s *Synchronizer) Restore(clientID clientid.ID, processed uint32, sent uint
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.output.Done(clientID) {
+		return
+	}
 	client := s.client(clientID)
 	client.processed = processed
 	client.sent = sent
@@ -124,6 +130,9 @@ func (s *Synchronizer) Sent(clientID clientid.ID, count uint32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.output.Done(clientID) {
+		return
+	}
 	s.client(clientID).sent += count
 }
 
@@ -133,6 +142,9 @@ func (s *Synchronizer) SetSent(clientID clientid.ID, count uint32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.output.Done(clientID) {
+		return
+	}
 	s.client(clientID).sent = count
 }
 
@@ -150,6 +162,9 @@ func (s *Synchronizer) Finished(clientID clientid.ID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.output.Done(clientID) {
+		return nil
+	}
 	client := s.client(clientID)
 	if err := s.send(clientID, client, inner.PeerCount{Instance: s.instanceID, Count: client.sent, Finished: true}); err != nil {
 		return err
@@ -159,6 +174,14 @@ func (s *Synchronizer) Finished(clientID clientid.ID) error {
 		return s.cleanup(clientID)
 	}
 	return nil
+}
+
+func (s *Synchronizer) Drop(clientID clientid.ID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	delete(s.clients, clientID)
+	return s.store.Remove(clientID.String())
 }
 
 func (s *Synchronizer) handleSync(packet external.Packet[inner.PeerCount], ack func(), _ func()) {

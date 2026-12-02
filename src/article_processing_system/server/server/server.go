@@ -32,10 +32,14 @@ type resultID struct {
 	index uint32
 }
 
+type clientResults struct {
+	queries  map[uint8]*queryProgress
+	lastSeen map[string]resultID
+}
+
 type Server struct {
 	id            string
-	progress      map[clientid.ID]map[uint8]*queryProgress
-	lastSeen      map[clientid.ID]map[string]resultID
+	results       map[clientid.ID]*clientResults
 	registry      *clientregistry.ClientRegistry
 	handler       *articleHandler.ArticleHandler
 	metadataQueue *common.PartitionedQueue[inner.Metadata]
@@ -76,8 +80,7 @@ func NewServer(cfg config.Config) (*Server, error) {
 	handler := articleHandler.NewArticleHandler(metadataQueue, abstractQueue)
 	sv := &Server{
 		id:            cfg.ServerID,
-		progress:      map[clientid.ID]map[uint8]*queryProgress{},
-		lastSeen:      map[clientid.ID]map[string]resultID{},
+		results:       map[clientid.ID]*clientResults{},
 		registry:      clientregistry.NewClientRegistry(),
 		handler:       handler,
 		metadataQueue: metadataQueue,
@@ -234,19 +237,26 @@ func (s *Server) handleClientResponse(packet external.Packet[inner.QueryResult],
 	ack()
 }
 
+func (s *Server) clientResults(clientID clientid.ID) *clientResults {
+	results := s.results[clientID]
+	if results == nil {
+		results = &clientResults{queries: map[uint8]*queryProgress{}, lastSeen: map[string]resultID{}}
+		s.results[clientID] = results
+	}
+	return results
+}
+
 func (s *Server) queryProgress(clientID clientid.ID, queryType uint8) *queryProgress {
-	if s.progress[clientID] == nil {
-		s.progress[clientID] = map[uint8]*queryProgress{}
+	queries := s.clientResults(clientID).queries
+	if queries[queryType] == nil {
+		queries[queryType] = &queryProgress{}
 	}
-	if s.progress[clientID][queryType] == nil {
-		s.progress[clientID][queryType] = &queryProgress{}
-	}
-	return s.progress[clientID][queryType]
+	return queries[queryType]
 }
 
 func (s *Server) eofsReceived(clientID clientid.ID) int {
 	eofs := 0
-	for _, query := range s.progress[clientID] {
+	for _, query := range s.clientResults(clientID).queries {
 		if query.eof {
 			eofs++
 		}
@@ -255,10 +265,11 @@ func (s *Server) eofsReceived(clientID clientid.ID) int {
 }
 
 func (s *Server) allQueriesDone(clientID clientid.ID) bool {
-	if len(s.progress[clientID]) < queriesCount {
+	queries := s.clientResults(clientID).queries
+	if len(queries) < queriesCount {
 		return false
 	}
-	for _, query := range s.progress[clientID] {
+	for _, query := range queries {
 		if !query.eof || query.received != query.total {
 			return false
 		}
@@ -270,7 +281,11 @@ func (s *Server) repeated(packet external.Packet[inner.QueryResult]) bool {
 	if packet.Seq == 0 {
 		return false
 	}
-	last, ok := s.lastSeen[packet.ClientID][packet.Sender]
+	results := s.results[packet.ClientID]
+	if results == nil {
+		return false
+	}
+	last, ok := results.lastSeen[packet.Sender]
 	return ok && (packet.Seq < last.seq || packet.Seq == last.seq && packet.Index <= last.index)
 }
 
@@ -278,16 +293,12 @@ func (s *Server) markSeen(packet external.Packet[inner.QueryResult]) {
 	if packet.Seq == 0 {
 		return
 	}
-	if s.lastSeen[packet.ClientID] == nil {
-		s.lastSeen[packet.ClientID] = map[string]resultID{}
-	}
-	s.lastSeen[packet.ClientID][packet.Sender] = resultID{seq: packet.Seq, index: packet.Index}
+	s.clientResults(packet.ClientID).lastSeen[packet.Sender] = resultID{seq: packet.Seq, index: packet.Index}
 }
 
 func (s *Server) finishClient(clientID clientid.ID, client clientregistry.ClientState) {
 	s.registry.Remove(clientID)
-	delete(s.progress, clientID)
-	delete(s.lastSeen, clientID)
+	delete(s.results, clientID)
 	if err := client.Conn.Close(); err != nil {
 		slog.Error("Closing connection", "err", err)
 	}

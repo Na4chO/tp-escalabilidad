@@ -67,6 +67,14 @@ func (q *PacketQueue[T]) Flush(clientID clientid.ID) error {
 	return q.batcher.Flush(clientID)
 }
 
+func (q *PacketQueue[T]) Discard(clientID clientid.ID) {
+	q.batcher.Discard(clientID)
+
+	q.countersMutex.Lock()
+	delete(q.clientTotalSent, clientID)
+	q.countersMutex.Unlock()
+}
+
 func (q *PacketQueue[T]) SendEOF(clientID clientid.ID) error {
 	var payload T
 	return q.SendEOFWithPayload(clientID, payload)
