@@ -141,9 +141,12 @@ func (f *ImageFetcher) closeMiddlewares() error {
 
 func (f *ImageFetcher) handleCandidatesPacket(packet external.Packet[inner.ImageCandidateMetadata], ack func(), _ func()) {
 	var err error
-	if packet.IsEof {
+	switch {
+	case packet.IsTerminate:
+		err = f.handleTerminate(packet.ClientID)
+	case packet.IsEof:
 		err = f.synchronizer.EndOfData(packet.ClientID, packet.Total)
-	} else {
+	default:
 		err = f.handleCandidates(packet)
 	}
 	if err != nil {
@@ -152,6 +155,22 @@ func (f *ImageFetcher) handleCandidatesPacket(packet external.Packet[inner.Image
 		os.Exit(1)
 	}
 	ack()
+}
+
+func (f *ImageFetcher) handleTerminate(clientID clientid.ID) error {
+	if f.clients.Terminated(clientID) {
+		slog.Debug("Discarding TERMINATE of a terminated client", "client", clientID)
+		return nil
+	}
+	f.resultQueue.Discard(clientID)
+	if err := f.clients.Terminate(clientID); err != nil {
+		return err
+	}
+	if err := f.synchronizer.Drop(clientID); err != nil {
+		return err
+	}
+	slog.Info("Client terminated", "client", clientID)
+	return nil
 }
 
 // handleCandidates publishes the results of the batch and persists its counts before it is acked
@@ -221,6 +240,9 @@ func (f *ImageFetcher) sendResult(clientID clientid.ID, position uint32, metadat
 // the middle, that message is delivered again and the closing is repeated. Finished marks the only output of the node
 // as finished for the client, which removes its state.
 func (f *ImageFetcher) onSynced(clientID clientid.ID) {
+	if f.clients.Terminated(clientID) {
+		return
+	}
 	if err := errors.Join(f.resultQueue.Flush(clientID), f.synchronizer.Finished(clientID)); err != nil {
 		slog.Error("While finishing client, stopping", "client", clientID, "err", err)
 		os.Exit(1)

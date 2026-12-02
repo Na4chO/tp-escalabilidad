@@ -72,9 +72,12 @@ func (c *Calculator) Close() {
 
 func (c *Calculator) handlePacket(packet external.Packet[inner.AbstractWordCount], ack func(), _ func()) {
 	var err error
-	if packet.IsEof {
+	switch {
+	case packet.IsTerminate:
+		err = c.handleTerminate(packet.ClientID)
+	case packet.IsEof:
 		err = c.handleEof(packet.ClientID, packet.Total)
-	} else {
+	default:
 		err = c.handleWordCounts(packet)
 	}
 	if err != nil {
@@ -82,6 +85,18 @@ func (c *Calculator) handlePacket(packet external.Packet[inner.AbstractWordCount
 		os.Exit(1)
 	}
 	ack()
+}
+
+func (c *Calculator) handleTerminate(clientID clientid.ID) error {
+	if c.clients.Terminated(clientID) {
+		slog.Debug("Discarding TERMINATE of a terminated client", "client", clientID)
+		return nil
+	}
+	if err := c.clients.Terminate(clientID); err != nil {
+		return err
+	}
+	slog.Info("Client terminated", "client", clientID)
+	return nil
 }
 
 func (c *Calculator) handleWordCounts(packet external.Packet[inner.AbstractWordCount]) error {

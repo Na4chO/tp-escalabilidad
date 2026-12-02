@@ -117,9 +117,12 @@ func (c *Counter) Close() {
 
 func (c *Counter) handleInput(packet external.Packet[inner.AbstractWordCount], ack func(), _ func()) {
 	var err error
-	if packet.IsEof {
+	switch {
+	case packet.IsTerminate:
+		err = c.handleTerminate(packet.ClientID)
+	case packet.IsEof:
 		err = c.synchronizer.EndOfData(packet.ClientID, packet.Total)
-	} else {
+	default:
 		err = c.handleWordCounts(packet)
 	}
 	if err != nil {
@@ -127,6 +130,22 @@ func (c *Counter) handleInput(packet external.Packet[inner.AbstractWordCount], a
 		os.Exit(1)
 	}
 	ack()
+}
+
+func (c *Counter) handleTerminate(clientID clientid.ID) error {
+	if c.clients.Terminated(clientID) {
+		slog.Debug("Discarding TERMINATE of a terminated client", "client", clientID)
+		return nil
+	}
+	c.results.Discard(clientID)
+	if err := c.clients.Terminate(clientID); err != nil {
+		return err
+	}
+	if err := c.synchronizer.Drop(clientID); err != nil {
+		return err
+	}
+	slog.Info("Client terminated", "client", clientID)
+	return nil
 }
 
 func (c *Counter) handleWordCounts(packet external.Packet[inner.AbstractWordCount]) error {
@@ -145,6 +164,12 @@ func (c *Counter) handleWordCounts(packet external.Packet[inner.AbstractWordCoun
 // closing the client after storing it
 func (c *Counter) handleAverage(packet external.Packet[inner.Average], ack func(), _ func()) {
 	clientID := packet.ClientID
+	if c.clients.Terminated(clientID) {
+		// The average calculator can send it after the TERMINATE got here
+		slog.Debug("Discarding average of a terminated client", "client", clientID)
+		ack()
+		return
+	}
 	if c.clients.Seen(clientID, packet.Sender, packet.Seq, packet.Index) {
 		slog.Info("Discarding duplicated average", "client", clientID, "sender", packet.Sender, "seq", packet.Seq)
 	} else if err := c.clients.Commit(clientID, packet.Sender, packet.Seq, packet.Index, encodeAverage(packet.Payload.Average)); err != nil {
@@ -168,6 +193,9 @@ func (c *Counter) closeIfReady(clientID clientid.ID) {
 	c.closing.Lock()
 	defer c.closing.Unlock()
 
+	if c.clients.Terminated(clientID) {
+		return
+	}
 	if !c.clients.State(clientID).hasAverage || !c.synchronizer.Consumed(clientID) {
 		return
 	}

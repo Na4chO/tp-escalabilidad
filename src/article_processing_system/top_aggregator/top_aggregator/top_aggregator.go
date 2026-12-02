@@ -107,6 +107,15 @@ func (ta *TopAggregator) closeMiddlewares() error {
 }
 
 func (ta *TopAggregator) handlePartialTopPacket(packet external.Packet[inner.PartialTop], ack func(), _ func()) {
+	if packet.IsTerminate {
+		if err := ta.handleTerminate(packet.ClientID); err != nil {
+			slog.Error("While terminating client, stopping", "client", packet.ClientID, "err", err)
+			os.Exit(1)
+		}
+		ack()
+		return
+	}
+
 	var err error
 	if packet.IsEof {
 		err = ta.handleEOFPacket(packet)
@@ -123,6 +132,19 @@ func (ta *TopAggregator) handlePartialTopPacket(packet external.Packet[inner.Par
 		os.Exit(1)
 	}
 	ack()
+}
+
+func (ta *TopAggregator) handleTerminate(clientID clientid.ID) error {
+	if ta.clients.Terminated(clientID) {
+		slog.Debug("Discarding TERMINATE of a terminated client", "client", clientID)
+		return nil
+	}
+	ta.resultQueue.Discard(clientID)
+	if err := ta.clients.Terminate(clientID); err != nil {
+		return err
+	}
+	slog.Info("Client terminated", "client", clientID)
+	return nil
 }
 
 func (ta *TopAggregator) handleDataPacket(packet external.Packet[inner.PartialTop]) error {
