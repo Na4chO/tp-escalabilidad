@@ -60,6 +60,11 @@ func (articleHandler *ArticleHandler) HandleArticle(clientID clientid.ID, a Arti
 	return articleHandler.abstractQueue.SendData(clientID, abstract)
 }
 
+func (articleHandler *ArticleHandler) Discard(clientID clientid.ID) {
+	articleHandler.metadataQueue.Discard(clientID)
+	articleHandler.abstractQueue.Discard(clientID)
+}
+
 func (articleHandler *ArticleHandler) HandleEOF(clientID clientid.ID) error {
 	if err := articleHandler.metadataQueue.SendEOF(clientID); err != nil {
 		return err

@@ -47,6 +47,9 @@ func (fc *FrequencyCollector) markProcessed(clientID clientid.ID, count uint32) 
 // the middle, that message is delivered again and the closing is repeated. Finished marks the output as finished for
 // the client, and the state of the client is removed once both outputs are: the partial top is computed from it.
 func (fc *FrequencyCollector) onSynced(clientID clientid.ID, target syncTarget) {
+	if fc.clients.Terminated(clientID) {
+		return
+	}
 	var err error
 	switch target {
 	case syncPartialTops:

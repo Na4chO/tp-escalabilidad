@@ -74,13 +74,16 @@ func (q *PartitionedQueue[T]) SendEOF(clientID clientid.ID) error {
 	return q.send(ClientPartition(clientID, q.partitions), eof)
 }
 
-func (q *PartitionedQueue[T]) SendTerminate(clientID clientid.ID) error {
+func (q *PartitionedQueue[T]) Discard(clientID clientid.ID) {
 	q.batcher.Discard(clientID)
 
 	q.mu.Lock()
 	delete(q.clients, clientID)
 	q.mu.Unlock()
+}
 
+func (q *PartitionedQueue[T]) SendTerminate(clientID clientid.ID) error {
+	q.Discard(clientID)
 	return BroadcastTerminate(q.exchange, q.name, q.partitions, clientID)
 }
 

@@ -169,9 +169,12 @@ func (fc *FrequencyCollector) Close() error {
 
 func (fc *FrequencyCollector) handleAbstractWordsPacket(packet external.Packet[inner.AbstractWords], ack func(), _ func()) {
 	var err error
-	if packet.IsEof {
+	switch {
+	case packet.IsTerminate:
+		err = fc.handleTerminate(packet.ClientID)
+	case packet.IsEof:
 		err = fc.handleEOFPacket(packet)
-	} else {
+	default:
 		err = fc.handleAbstractWords(packet)
 	}
 	if err != nil {
@@ -224,6 +227,25 @@ func (fc *FrequencyCollector) handleAbstractWords(packet external.Packet[inner.A
 	}
 	fc.resultsSync.Sent(clientID, results)
 	return fc.markProcessed(clientID, uint32(len(packet.Items)))
+}
+
+func (fc *FrequencyCollector) handleTerminate(clientID clientid.ID) error {
+	if fc.clients.Terminated(clientID) {
+		slog.Debug("Discarding TERMINATE of a terminated client", "client", clientID)
+		return nil
+	}
+	fc.resultQueue.Discard(clientID)
+	if err := common.BroadcastTerminate(fc.partialTopsExchange, common.ExchangePartialTops, fc.topAggregatorAmount, clientID); err != nil {
+		return fmt.Errorf("passing TERMINATE on to partial tops: %w", err)
+	}
+	if err := fc.clients.Terminate(clientID); err != nil {
+		return err
+	}
+	if err := errors.Join(fc.partialTopSync.Drop(clientID), fc.resultsSync.Drop(clientID)); err != nil {
+		return err
+	}
+	slog.Info("Client terminated", "client", clientID)
+	return nil
 }
 
 func (fc *FrequencyCollector) handleEOFPacket(packet external.Packet[inner.AbstractWords]) error {

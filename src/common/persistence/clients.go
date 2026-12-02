@@ -20,6 +20,8 @@ type position struct {
 	index uint32
 }
 
+const terminatedMark = "terminate"
+
 func (p position) notAfter(other position) bool {
 	return p.seq < other.seq || p.seq == other.seq && p.index <= other.index
 }
@@ -238,7 +240,19 @@ func (c *ClientStates[S]) Terminate(clientID clientid.ID) error {
 		}
 	}
 	delete(c.clients, clientID)
-	return c.store.Remove(clientID.String())
+	if err := c.store.Remove(clientID.String()); err != nil {
+		return err
+	}
+	if err := c.finished.mark(clientID, terminatedMark); err != nil {
+		return fmt.Errorf("marking client as terminated: %w", err)
+	}
+	return nil
+}
+
+func (c *ClientStates[S]) Terminated(clientID clientid.ID) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.finished.has(clientID, terminatedMark)
 }
 
 func encodeRecord(sender string, seen position, batch []byte) []byte {

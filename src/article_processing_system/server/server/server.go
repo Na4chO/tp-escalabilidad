@@ -6,8 +6,10 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	articleHandler "github.com/Na4chO/tp-escalabilidad/article_processing_system/server/articlehandler"
 	"github.com/Na4chO/tp-escalabilidad/article_processing_system/server/clientregistry"
@@ -39,6 +41,9 @@ type clientResults struct {
 
 type Server struct {
 	id            string
+	clientTimeout time.Duration
+	checkInterval time.Duration
+	mu            sync.Mutex
 	results       map[clientid.ID]*clientResults
 	registry      *clientregistry.ClientRegistry
 	handler       *articleHandler.ArticleHandler
@@ -80,6 +85,8 @@ func NewServer(cfg config.Config) (*Server, error) {
 	handler := articleHandler.NewArticleHandler(metadataQueue, abstractQueue)
 	sv := &Server{
 		id:            cfg.ServerID,
+		clientTimeout: cfg.ClientTimeout,
+		checkInterval: cfg.TimeoutCheckInterval,
 		results:       map[clientid.ID]*clientResults{},
 		registry:      clientregistry.NewClientRegistry(),
 		handler:       handler,
@@ -94,7 +101,9 @@ func NewServer(cfg config.Config) (*Server, error) {
 		"listen", listener.Addr().String(),
 		"mom_host", cfg.MomHost,
 		"mom_port", cfg.MomPort,
-		"batch_size", cfg.BatchSize)
+		"batch_size", cfg.BatchSize,
+		"client_timeout", cfg.ClientTimeout,
+		"timeout_check_interval", cfg.TimeoutCheckInterval)
 	return sv, nil
 }
 
@@ -110,6 +119,8 @@ func (s *Server) Run() error {
 		}
 	}()
 	go s.handleSignals()
+	stopTimeouts := make(chan struct{})
+	go s.terminateInactiveClients(stopTimeouts)
 
 	slog.Info("Accepting connections", "address", s.listener.Addr().String())
 
@@ -127,6 +138,7 @@ func (s *Server) Run() error {
 		go s.handleClientRequest(clientID, conn)
 	}
 
+	close(stopTimeouts)
 	s.resultQueue.StopConsuming()
 	var conns []net.Conn
 	s.registry.WithLock(func(clients map[clientid.ID]clientregistry.ClientState) {
@@ -158,58 +170,116 @@ loop:
 	for {
 		msgType, err := external.ReadMsgType(conn)
 		if err != nil {
-			s.disconnectClient(clientID, conn, err)
+			s.disconnectClient(clientID, err)
 			return
 		}
+		s.registry.RefreshTimer(clientID)
 
 		switch msgType {
 		case external.Article:
 			articles, err := external.ReadArticles[articleHandler.Article](conn)
 			if err != nil {
-				s.disconnectClient(clientID, conn, err)
+				s.disconnectClient(clientID, err)
 				return
 			}
+			s.registry.RefreshTimer(clientID)
 
 			for _, a := range articles {
 				if err := s.handler.HandleArticle(clientID, a); err != nil {
-					s.disconnectClient(clientID, conn, err)
+					s.disconnectClient(clientID, err)
 					return
 				}
 			}
 
 		case external.EndOfFile:
 			if err := s.handler.HandleEOF(clientID); err != nil {
-				s.disconnectClient(clientID, conn, err)
+				s.disconnectClient(clientID, err)
 				return
 			}
+			s.registry.MarkEOF(clientID)
 			slog.Info("Client finished sending articles", "client", clientID)
 			break loop
 
 		default:
-			s.disconnectClient(clientID, conn, fmt.Errorf("unexpected message type %d", msgType))
+			s.disconnectClient(clientID, fmt.Errorf("unexpected message type %d", msgType))
 			return
 		}
 	}
 }
 
-func (s *Server) disconnectClient(clientID clientid.ID, conn net.Conn, err error) {
-	slog.Info("Client disconnected", "client", clientID, "err", err)
-	s.registry.Remove(clientID)
-	conn.Close()
+func (s *Server) disconnectClient(clientID clientid.ID, err error) {
+	slog.Debug("Client connection failed", "client", clientID, "err", err)
+	s.terminateClient(clientID, "disconnected")
+	s.handler.Discard(clientID)
+}
+
+func (s *Server) terminateInactiveClients(stop <-chan struct{}) {
+	ticker := time.NewTicker(s.checkInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			for _, clientID := range s.registry.Inactive(s.clientTimeout) {
+				s.terminateClient(clientID, "inactivity")
+			}
+		}
+	}
+}
+
+func (s *Server) terminateClient(clientID clientid.ID, reason string) {
+	client, ok := s.registry.Get(clientID)
+	if !ok || !s.registry.Remove(clientID) {
+		return
+	}
+	if err := client.Conn.Close(); err != nil {
+		slog.Debug("Closing connection", "client", clientID, "err", err)
+	}
+	s.mu.Lock()
+	delete(s.results, clientID)
+	s.mu.Unlock()
+
+	if !s.running.Load() {
+		slog.Info("Client disconnected while shutting down", "client", clientID)
+		return
+	}
+	if err := s.metadataQueue.SendTerminate(clientID); err != nil {
+		slog.Error("Sending TERMINATE to metadata", "client", clientID, "err", err)
+	}
+	if err := s.abstractQueue.SendTerminate(clientID); err != nil {
+		slog.Error("Sending TERMINATE to abstract", "client", clientID, "err", err)
+	}
+	slog.Info("Client terminated", "client", clientID, "reason", reason)
 }
 
 func (s *Server) handleClientResponse(packet external.Packet[inner.QueryResult], ack func(), _ func()) {
+	defer ack()
+	client, finished, err := s.deliverResults(packet)
+	if err != nil {
+		slog.Debug("While writing query result", "client", packet.ClientID, "err", err)
+		s.terminateClient(packet.ClientID, "disconnected")
+		return
+	}
+	if finished {
+		slog.Info("All queries finished", "client", packet.ClientID)
+		s.finishClient(packet.ClientID, client)
+	}
+}
+
+func (s *Server) deliverResults(packet external.Packet[inner.QueryResult]) (clientregistry.ClientState, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	client, ok := s.registry.Get(packet.ClientID)
 	if !ok {
 		slog.Info("Discarding results of a client that is no longer connected", "client", packet.ClientID,
 			"sender", packet.Sender, "seq", packet.Seq, "index", packet.Index)
-		ack()
-		return
+		return client, false, nil
 	}
 	if s.repeated(packet) {
 		slog.Info("Discarding repeated results", "client", packet.ClientID, "sender", packet.Sender, "seq", packet.Seq, "index", packet.Index)
-		ack()
-		return
+		return client, false, nil
 	}
 
 	if packet.IsEof {
@@ -221,20 +291,12 @@ func (s *Server) handleClientResponse(packet external.Packet[inner.QueryResult],
 	}
 	for _, result := range packet.Items {
 		if err := external.WriteQueryResult(client.Conn, result); err != nil {
-			slog.Debug("While writing query result", "err", err)
-			s.finishClient(packet.ClientID, client)
-			ack()
-			return
+			return client, false, err
 		}
 		s.queryProgress(packet.ClientID, result.QueryType).received++
 	}
 	s.markSeen(packet)
-
-	if s.allQueriesDone(packet.ClientID) {
-		slog.Info("All queries finished", "client", packet.ClientID)
-		s.finishClient(packet.ClientID, client)
-	}
-	ack()
+	return client, s.allQueriesDone(packet.ClientID), nil
 }
 
 func (s *Server) clientResults(clientID clientid.ID) *clientResults {
@@ -297,8 +359,12 @@ func (s *Server) markSeen(packet external.Packet[inner.QueryResult]) {
 }
 
 func (s *Server) finishClient(clientID clientid.ID, client clientregistry.ClientState) {
-	s.registry.Remove(clientID)
+	if !s.registry.Remove(clientID) {
+		return
+	}
+	s.mu.Lock()
 	delete(s.results, clientID)
+	s.mu.Unlock()
 	if err := client.Conn.Close(); err != nil {
 		slog.Error("Closing connection", "err", err)
 	}

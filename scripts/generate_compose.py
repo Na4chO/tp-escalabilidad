@@ -124,7 +124,10 @@ def generate(args):
         service("server", "server",
                 ["SERVER_HOST=0.0.0.0", "SERVER_PORT=5678", *node, "SERVER_ID=1",
                  f"METADATA_FILTER_COUNT={args.metadata_filter}",
-                 f"ABSTRACT_PREPROCESSING_COUNT={args.abstract_preprocessing}"],
+                 f"ABSTRACT_PREPROCESSING_COUNT={args.abstract_preprocessing}",
+                 # Overridable when running, e.g. CLIENT_TIMEOUT=30s make system
+                 "CLIENT_TIMEOUT=${CLIENT_TIMEOUT:-10m}",
+                 "TIMEOUT_CHECK_INTERVAL=${TIMEOUT_CHECK_INTERVAL:-30s}"],
                 extra='\n    ports:\n      - "5678:5678"'
                       '\n    healthcheck:'
                       '\n      test: ["CMD-SHELL", "netstat -ltn | grep -q :5678"]'

@@ -223,9 +223,12 @@ func (p *AbstractPreprocessing) handleSignals() {
 
 func (p *AbstractPreprocessing) handlePacket(packet external.Packet[inner.Abstract], ack func(), _ func()) {
 	var err error
-	if packet.IsEof {
+	switch {
+	case packet.IsTerminate:
+		err = p.handleTerminate(packet.ClientID)
+	case packet.IsEof:
 		err = p.handleEOF(packet)
-	} else {
+	default:
 		err = p.handleAbstracts(packet)
 	}
 	if err != nil {
@@ -338,6 +341,31 @@ func (p *AbstractPreprocessing) handleEOF(packet external.Packet[inner.Abstract]
 		p.from2021Sync.EndOfData(packet.ClientID, packet.Total),
 		p.until2020Sync.EndOfData(packet.ClientID, packet.Total),
 	)
+}
+
+func (p *AbstractPreprocessing) handleTerminate(clientID clientid.ID) error {
+	if p.clients.Terminated(clientID) {
+		slog.Debug("Discarding TERMINATE of a terminated client", "client", clientID)
+		return nil
+	}
+	p.words.Discard(clientID)
+	p.until2020Counts.Discard(clientID)
+	p.from2021Counts.Discard(clientID)
+	if err := errors.Join(
+		common.BroadcastTerminate(p.wordsExchange, common.ExchangeAbstractWords, p.frequencyCollectorAmount, clientID),
+		common.BroadcastTerminate(p.until2020, common.ExchangeAbstractsUntil2020, p.averageCalculatorAmount, clientID),
+		common.BroadcastTerminate(p.from2021, common.ExchangeAbstractsFrom2021, p.wordCounterAmount, clientID),
+	); err != nil {
+		return fmt.Errorf("passing TERMINATE on: %w", err)
+	}
+	if err := p.clients.Terminate(clientID); err != nil {
+		return err
+	}
+	if err := errors.Join(p.wordsSync.Drop(clientID), p.from2021Sync.Drop(clientID), p.until2020Sync.Drop(clientID)); err != nil {
+		return err
+	}
+	slog.Info("Client terminated", "client", clientID)
+	return nil
 }
 
 func (p *AbstractPreprocessing) sendUntil2020EOF(clientID clientid.ID, total uint32) error {

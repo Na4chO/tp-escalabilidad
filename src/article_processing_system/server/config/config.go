@@ -2,10 +2,17 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/Na4chO/tp-escalabilidad/common"
+)
+
+const (
+	DefaultClientTimeout        = 10 * time.Minute
+	DefaultTimeoutCheckInterval = 30 * time.Second
 )
 
 type Config struct {
@@ -17,6 +24,8 @@ type Config struct {
 	BatchSize                  int
 	MetadataFilterCount        int
 	AbstractPreprocessingCount int
+	ClientTimeout              time.Duration
+	TimeoutCheckInterval       time.Duration
 }
 
 func NewConfig() (*Config, error) {
@@ -59,6 +68,16 @@ func NewConfig() (*Config, error) {
 		return nil, errors.New("ABSTRACT_PREPROCESSING_COUNT environment variable is required and must be a positive number")
 	}
 
+	clientTimeout, err := loadDuration("CLIENT_TIMEOUT", DefaultClientTimeout)
+	if err != nil {
+		return nil, err
+	}
+
+	timeoutCheckInterval, err := loadDuration("TIMEOUT_CHECK_INTERVAL", DefaultTimeoutCheckInterval)
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
 		ServerID:                   serverID,
 		ServerHost:                 serverHost,
@@ -68,5 +87,19 @@ func NewConfig() (*Config, error) {
 		BatchSize:                  batchSize,
 		MetadataFilterCount:        metadataFilterCount,
 		AbstractPreprocessingCount: abstractPreprocessingCount,
+		ClientTimeout:              clientTimeout,
+		TimeoutCheckInterval:       timeoutCheckInterval,
 	}, nil
+}
+
+func loadDuration(name string, defaultValue time.Duration) (time.Duration, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		return defaultValue, nil
+	}
+	duration, err := time.ParseDuration(value)
+	if err != nil || duration <= 0 {
+		return 0, fmt.Errorf("%s must be a positive duration such as 30s or 10m, got %q", name, value)
+	}
+	return duration, nil
 }

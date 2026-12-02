@@ -177,9 +177,12 @@ func (mf *MetadataFilter) closeMiddlewares() error {
 
 func (mf *MetadataFilter) handleMetadataPacket(packet external.Packet[inner.Metadata], ack func(), _ func()) {
 	var err error
-	if packet.IsEof {
+	switch {
+	case packet.IsTerminate:
+		err = mf.handleTerminate(packet.ClientID)
+	case packet.IsEof:
 		err = mf.handleEOFPacket(packet)
-	} else {
+	default:
 		err = mf.handleMetadata(packet)
 	}
 	if err != nil {
@@ -267,6 +270,26 @@ func (mf *MetadataFilter) handleEOFPacket(packet external.Packet[inner.Metadata]
 		mf.resultsSync.EndOfData(packet.ClientID, packet.Total),
 		mf.imageSync.EndOfData(packet.ClientID, packet.Total),
 	)
+}
+
+func (mf *MetadataFilter) handleTerminate(clientID clientid.ID) error {
+	if mf.clients.Terminated(clientID) {
+		slog.Debug("Discarding TERMINATE of a terminated client", "client", clientID)
+		return nil
+	}
+	mf.resultQueue.Discard(clientID)
+	mf.imageCandidates.Discard(clientID)
+	if err := common.BroadcastTerminate(mf.imageCandidatesEx, common.ExchangeImageCandidates, mf.imgFetcherCount, clientID); err != nil {
+		return fmt.Errorf("passing TERMINATE on to image candidates: %w", err)
+	}
+	if err := mf.clients.Terminate(clientID); err != nil {
+		return err
+	}
+	if err := errors.Join(mf.resultsSync.Drop(clientID), mf.imageSync.Drop(clientID)); err != nil {
+		return err
+	}
+	slog.Info("Client terminated", "client", clientID)
+	return nil
 }
 
 func (mf *MetadataFilter) imagePartition(url string) int {
