@@ -34,6 +34,7 @@ type Synchronizer struct {
 	coordinator map[clientid.ID]bool
 	peerCounts  map[clientid.ID]map[string]uint32
 	peerSent    map[clientid.ID]map[string]uint32
+	synced      map[clientid.ID]bool
 }
 
 func NewSynchronizer(instanceID string, instances int, exchangeName string, stateDir string, connSettings middleware.ConnSettings,
@@ -68,6 +69,7 @@ func NewSynchronizer(instanceID string, instances int, exchangeName string, stat
 		coordinator: map[clientid.ID]bool{},
 		peerCounts:  map[clientid.ID]map[string]uint32{},
 		peerSent:    map[clientid.ID]map[string]uint32{},
+		synced:      map[clientid.ID]bool{},
 	}
 	if err := s.recover(); err != nil {
 		exchange.Close()
@@ -168,7 +170,8 @@ func (s *Synchronizer) handleCount(clientID clientid.ID, total uint32, peer inne
 		}
 	}
 
-	if s.isConsumed(clientID) {
+	if !s.synced[clientID] && s.isConsumed(clientID) {
+		s.synced[clientID] = true
 		go s.onSynced(clientID)
 	}
 	return nil
@@ -237,6 +240,7 @@ func (s *Synchronizer) cleanup(clientID clientid.ID) {
 	delete(s.coordinator, clientID)
 	delete(s.peerCounts, clientID)
 	delete(s.peerSent, clientID)
+	delete(s.synced, clientID)
 	if err := s.store.Remove(clientID.String()); err != nil {
 		slog.Error("While removing sync state", "client", clientID, "err", err)
 	}

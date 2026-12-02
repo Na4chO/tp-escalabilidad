@@ -87,11 +87,7 @@ func (p *AbstractPreprocessing) sendEOF(clientID clientid.ID, target syncTarget,
 	case syncWords:
 		return p.sendAbstractWordsEOF(clientID, total)
 	case syncFrom2021:
-		return p.from2021.Send(external.Packet[inner.AbstractWordCount]{
-			ClientID: clientID,
-			IsEof:    true,
-			Total:    total,
-		})
+		return p.sendFrom2021EOF(clientID, total)
 	case syncUntil2020:
 		return p.sendUntil2020EOF(clientID, total)
 	default:
@@ -104,7 +100,7 @@ func (p *AbstractPreprocessing) flush(clientID clientid.ID, target syncTarget) e
 	case syncWords:
 		return p.words.Flush(clientID)
 	case syncFrom2021:
-		return p.from2021.Flush(clientID)
+		return p.from2021Counts.Flush(clientID)
 	case syncUntil2020:
 		return p.until2020Counts.Flush(clientID)
 	default:

@@ -121,13 +121,30 @@ func (c *ClientStates[S]) Commit(clientID clientid.ID, sender string, seq uint64
 	client.batches++
 
 	client.walRecords++
-	if client.walRecords < c.snapshotInterval {
+	if c.snapshotInterval == 0 || client.walRecords < c.snapshotInterval {
 		return nil
 	}
 	if err := c.store.Snapshot(clientID.String(), c.encodeSnapshot(client)); err != nil {
 		return err
 	}
 	client.walRecords = 0
+	return nil
+}
+
+func (c *ClientStates[S]) Records(clientID clientid.ID, handle func(batch []byte) error) error {
+	_, records, err := c.store.Load(clientID.String())
+	if err != nil {
+		return err
+	}
+	for _, record := range records {
+		_, _, batch, err := decodeRecord(record)
+		if err != nil {
+			return err
+		}
+		if err := handle(batch); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

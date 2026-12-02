@@ -27,9 +27,11 @@ type AbstractPreprocessing struct {
 	words                    *common.Batcher[inner.AbstractWords]
 	until2020                middleware.Router
 	until2020Counts          *common.Batcher[inner.AbstractWordCount]
-	from2021                 *common.PacketQueue[inner.AbstractWordCount]
+	from2021                 middleware.Router
+	from2021Counts           *common.Batcher[inner.AbstractWordCount]
 	frequencyCollectorAmount int
 	averageCalculatorAmount  int
+	wordCounterAmount        int
 	wordsSync                *synchronizer.Synchronizer
 	from2021Sync             *synchronizer.Synchronizer
 	until2020Sync            *synchronizer.Synchronizer
@@ -76,11 +78,18 @@ func NewAbstractPreprocessing(cfg *config.Config) (*AbstractPreprocessing, error
 		return nil, err
 	}
 
-	from2021, err := common.NewPacketQueue[inner.AbstractWordCount](common.QueueAbstractsFrom2021, connSettings, cfg.BatchSize)
+	from2021, err := middleware.CreateExchangeMiddleware(common.ExchangeAbstractsFrom2021, nil, connSettings, "")
 	if err != nil {
 		inputQueue.Close()
 		wordsExchange.Close()
 		until2020.Close()
+		return nil, err
+	}
+	if err := common.DeclarePartitionQueues(from2021, common.ExchangeAbstractsFrom2021, cfg.WordCounterAmount); err != nil {
+		inputQueue.Close()
+		wordsExchange.Close()
+		until2020.Close()
+		from2021.Close()
 		return nil, err
 	}
 
@@ -91,8 +100,10 @@ func NewAbstractPreprocessing(cfg *config.Config) (*AbstractPreprocessing, error
 		until2020:                until2020,
 		until2020Counts:          common.NewBatcher(cfg.BatchSize, common.ExchangeSender[inner.AbstractWordCount](until2020)),
 		from2021:                 from2021,
+		from2021Counts:           common.NewBatcher(cfg.BatchSize, common.ExchangeSender[inner.AbstractWordCount](from2021)),
 		frequencyCollectorAmount: cfg.FrequencyCollectorAmount,
 		averageCalculatorAmount:  cfg.AverageCalculatorAmount,
+		wordCounterAmount:        cfg.WordCounterAmount,
 		sender:                   "abstract_preprocessing_" + cfg.InstanceID,
 		clients:                  clients,
 		finished:                 make(map[clientid.ID]map[syncTarget]bool),
@@ -237,11 +248,12 @@ func (p *AbstractPreprocessing) handleAbstracts(packet external.Packet[inner.Abs
 	seq := p.clients.NextSeq(clientID)
 	p.words.StartBatch(clientID, p.sender, seq)
 	p.until2020Counts.StartBatch(clientID, p.sender, seq)
-	p.from2021.StartBatch(clientID, p.sender, seq)
+	p.from2021Counts.StartBatch(clientID, p.sender, seq)
+	from2021Key := common.PartitionKey(common.ExchangeAbstractsFrom2021, int(seq%uint64(p.wordCounterAmount)))
 
 	batch := counts{processed: uint32(len(packet.Items))}
 	for _, abstract := range packet.Items {
-		sent, err := p.handleAbstract(clientID, abstract)
+		sent, err := p.handleAbstract(clientID, abstract, from2021Key)
 		if err != nil {
 			return err
 		}
@@ -251,7 +263,7 @@ func (p *AbstractPreprocessing) handleAbstracts(packet external.Packet[inner.Abs
 	if err := errors.Join(
 		p.words.Flush(clientID),
 		p.until2020Counts.Flush(clientID),
-		p.from2021.Flush(clientID),
+		p.from2021Counts.Flush(clientID),
 	); err != nil {
 		return err
 	}
@@ -262,7 +274,7 @@ func (p *AbstractPreprocessing) handleAbstracts(packet external.Packet[inner.Abs
 	return p.markProcessed(clientID, batch.processed)
 }
 
-func (p *AbstractPreprocessing) handleAbstract(clientID clientid.ID, abstract inner.Abstract) (counts, error) {
+func (p *AbstractPreprocessing) handleAbstract(clientID clientid.ID, abstract inner.Abstract, from2021Key string) (counts, error) {
 	words := extractWords(abstract.Abstract)
 
 	wordGroups, err := p.sendAbstractWords(clientID, abstract.InLanguage, words)
@@ -270,7 +282,7 @@ func (p *AbstractPreprocessing) handleAbstract(clientID clientid.ID, abstract in
 		return counts{}, err
 	}
 
-	toUntil2020, toFrom2021, err := p.handleWordCount(clientID, abstract, uint32(len(words)))
+	toUntil2020, toFrom2021, err := p.handleWordCount(clientID, abstract, uint32(len(words)), from2021Key)
 	if err != nil {
 		return counts{}, err
 	}
@@ -297,7 +309,7 @@ func (p *AbstractPreprocessing) sendAbstractWords(clientID clientid.ID, inLangua
 	return groups, nil
 }
 
-func (p *AbstractPreprocessing) handleWordCount(clientID clientid.ID, abstract inner.Abstract, count uint32) (toUntil2020 bool, toFrom2021 bool, err error) {
+func (p *AbstractPreprocessing) handleWordCount(clientID clientid.ID, abstract inner.Abstract, count uint32, from2021Key string) (toUntil2020 bool, toFrom2021 bool, err error) {
 	date, ok := parseDateModified(abstract.DateModified)
 	if !ok {
 		slog.Warn("Invalid date modified", "client", clientID, "date", abstract.DateModified)
@@ -316,7 +328,7 @@ func (p *AbstractPreprocessing) handleWordCount(clientID clientid.ID, abstract i
 		return true, false, nil
 	}
 
-	if err := p.from2021.SendData(clientID, wordCount); err != nil {
+	if err := p.from2021Counts.Add(clientID, from2021Key, wordCount); err != nil {
 		return false, false, fmt.Errorf("sending word count to abstracts from 2021: %w", err)
 	}
 	return false, true, nil
@@ -336,6 +348,15 @@ func (p *AbstractPreprocessing) sendUntil2020EOF(clientID clientid.ID, total uin
 		return err
 	}
 	return p.until2020.SendTo(p.until2020Key(clientID), middleware.Message{Body: string(data)})
+}
+
+func (p *AbstractPreprocessing) sendFrom2021EOF(clientID clientid.ID, total uint32) error {
+	data, err := external.Packet[inner.AbstractWordCount]{ClientID: clientID, IsEof: true, Total: total}.Encode()
+	if err != nil {
+		return err
+	}
+	key := common.PartitionKey(common.ExchangeAbstractsFrom2021, common.ClientPartition(clientID, p.wordCounterAmount))
+	return p.from2021.SendTo(key, middleware.Message{Body: string(data)})
 }
 
 func (p *AbstractPreprocessing) until2020Key(clientID clientid.ID) string {

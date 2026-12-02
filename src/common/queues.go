@@ -3,7 +3,7 @@ package common
 const (
 	ExchangeAbstract           = "abstract"
 	ExchangeAbstractWords      = "abstractWords"
-	QueueAbstractsFrom2021     = "abstractsFrom2021"
+	ExchangeAbstractsFrom2021  = "abstractsFrom2021"
 	ExchangeMetadata           = "metadata"
 	ExchangePartialTops        = "partialTops"
 	QueueQueryResult           = "queryResult"
