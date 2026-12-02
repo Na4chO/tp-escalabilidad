@@ -11,10 +11,10 @@ import (
 	"sync/atomic"
 	"syscall"
 
+	"github.com/Na4chO/tp-escalabilidad/common/docker"
 	"github.com/Na4chO/tp-escalabilidad/common/health"
 	"github.com/Na4chO/tp-escalabilidad/watchdog/config"
 	"github.com/Na4chO/tp-escalabilidad/watchdog/election"
-	"github.com/Na4chO/tp-escalabilidad/watchdog/reviver"
 )
 
 type Watchdog struct {
@@ -49,7 +49,7 @@ func New(cfg *config.Config) *Watchdog {
 			targets = append(targets, w.target(peer))
 		}
 	}
-	w.nodesMonitor = health.NewMonitor(targets, w.settings, reviver.Docker{}.Revive)
+	w.nodesMonitor = health.NewMonitor(targets, w.settings, revive)
 
 	peers := map[uint8]string{}
 	for i, name := range cfg.Peers {
@@ -175,4 +175,12 @@ func (w *Watchdog) payload() []byte {
 
 func (w *Watchdog) target(name string) health.Target {
 	return health.Target{Name: name, Addr: net.JoinHostPort(name, strconv.Itoa(w.cfg.HealthPort))}
+}
+
+func revive(name string) error {
+	if err := docker.Start(name); err != nil {
+		return err
+	}
+	slog.Info("Node revived", "node", name)
+	return nil
 }
