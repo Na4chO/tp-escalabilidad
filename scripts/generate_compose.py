@@ -4,7 +4,7 @@
       [--frequency-collector N] [--top-aggregator N] [--average-calculator N] [--word-counter N]
       [--batch-size N] [--output FILE]
 
-The server, rabbitmq, the 2 image fetchers and the watchdog are fixed.
+The server, rabbitmq, the 2 image fetchers and the 3 watchdogs are fixed.
 """
 
 import argparse
@@ -20,6 +20,11 @@ HEALTH_PORT = 9000
 STATE_DIR = "/state"
 # Batches of a client that a node writes to its WAL before replacing them with a snapshot
 SNAPSHOT_INTERVAL = 100
+# UDP port of the leader election between watchdogs
+ELECTION_PORT = 9001
+WATCHDOGS = 3
+# Watchdogs are named <prefix>_<id>; each one builds the names of the others from these
+WATCHDOG_PREFIX = "watchdog"
 USER_AGENT = "SistemasDistribuidos-Grupo29/1.0 (https://github.com/Na4chO/tp-escalabilidad)"
 
 
@@ -50,15 +55,21 @@ def container_names(services):
     return [s.split(":", 1)[0].strip() for s in services]
 
 
-def watchdog(nodes):
-    """Polls the pipeline nodes over UDP and revives them with `docker start` through the host socket.
-    It depends on every node so that `docker compose stop` stops it first and it doesn't revive them."""
+def watchdogs(nodes):
+    """WATCHDOGS replicas: the elected leader polls the pipeline nodes and the other watchdogs over UDP and
+    revives them with `docker start` through the host socket; the followers only poll the leader.
+    They depend on every node so that `docker compose stop` stops them first and they don't revive them."""
+    return [watchdog(i, nodes) for i in range(WATCHDOGS)]
+
+
+def watchdog(i, nodes):
+    name = f"{WATCHDOG_PREFIX}_{i}"
     lines = [
-        "  watchdog_0:",
+        f"  {name}:",
         "    build:",
         "      context: ./src",
         "      dockerfile: watchdog/Dockerfile",
-        "    container_name: watchdog_0",
+        f"    container_name: {name}",
         "    volumes:",
         "      - /var/run/docker.sock:/var/run/docker.sock",
         "    depends_on:",
@@ -66,8 +77,11 @@ def watchdog(nodes):
         "        condition: service_healthy",
     ] + [line for name in nodes for line in (f"      {name}:", "        condition: service_started")] + [
         "    environment:",
-        "      - WATCHDOG_ID=0",
+        f"      - ID={i}",
+        f"      - WATCHDOG_AMOUNT={WATCHDOGS}",
+        f"      - WATCHDOG_PREFIX={WATCHDOG_PREFIX}",
         f"      - HEALTH_PORT={HEALTH_PORT}",
+        f"      - ELECTION_PORT={ELECTION_PORT}",
         f"      - NODES={','.join(nodes)}",
     ]
     return "\n".join(lines) + "\n"
@@ -106,7 +120,7 @@ def generate(args):
                   lambda i: [*node, f"ID={i}"]),
         *replicas("abstract_word_counter", args.word_counter, lambda i: [*node, f"INSTANCE_ID={i}"]),
     ]
-    services = [*server, *pipeline, watchdog(container_names(pipeline)), RABBITMQ]
+    services = [*server, *pipeline, *watchdogs(container_names(pipeline)), RABBITMQ]
     volumes = [f"  {name}_state:" for name in container_names(pipeline)]
     return "services:\n" + "\n".join(services) + "\nvolumes:\n" + "\n".join(volumes) + "\n"
 

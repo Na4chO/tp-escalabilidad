@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -11,30 +12,49 @@ import (
 
 const (
 	defaultPollInterval = 2 * time.Second
-	defaultPingTimeout  = time.Second
 	defaultMaxFailures  = 5
 	defaultReviveGrace  = 10 * time.Second
 )
 
 type Config struct {
-	ID           string
+	ID           uint8
+	Peers        []string
 	HealthPort   int
+	ElectionPort int
 	Nodes        []string
 	PollInterval time.Duration
-	PingTimeout  time.Duration
 	MaxFailures  int
 	ReviveGrace  time.Duration
 }
 
 func NewConfig() (*Config, error) {
-	id := os.Getenv("WATCHDOG_ID")
-	if id == "" {
-		return nil, errors.New("WATCHDOG_ID environment variable is required")
+	amount, err := strconv.Atoi(os.Getenv("WATCHDOG_AMOUNT"))
+	if err != nil || amount < 1 || amount > math.MaxUint8 {
+		return nil, fmt.Errorf("WATCHDOG_AMOUNT environment variable is required and must be a number between 1 and %d", math.MaxUint8)
+	}
+
+	id, err := strconv.Atoi(os.Getenv("ID"))
+	if err != nil || id < 0 || id >= amount {
+		return nil, fmt.Errorf("ID environment variable is required and must be a number between 0 and %d", amount-1)
+	}
+
+	prefix := os.Getenv("WATCHDOG_PREFIX")
+	if prefix == "" {
+		return nil, errors.New("WATCHDOG_PREFIX environment variable is required (watchdogs are named <prefix>_<id>)")
+	}
+	peers := make([]string, amount)
+	for i := range amount {
+		peers[i] = fmt.Sprintf("%s_%d", prefix, i)
 	}
 
 	healthPort, err := strconv.Atoi(os.Getenv("HEALTH_PORT"))
 	if err != nil {
 		return nil, errors.New("HEALTH_PORT environment variable is required and must be a number")
+	}
+
+	electionPort, err := strconv.Atoi(os.Getenv("ELECTION_PORT"))
+	if err != nil {
+		return nil, errors.New("ELECTION_PORT environment variable is required and must be a number")
 	}
 
 	nodes := parseList(os.Getenv("NODES"))
@@ -43,14 +63,13 @@ func NewConfig() (*Config, error) {
 	}
 
 	cfg := &Config{
-		ID:         id,
-		HealthPort: healthPort,
-		Nodes:      nodes,
+		ID:           uint8(id),
+		Peers:        peers,
+		HealthPort:   healthPort,
+		ElectionPort: electionPort,
+		Nodes:        nodes,
 	}
 	if cfg.PollInterval, err = durationFromEnv("POLL_INTERVAL", defaultPollInterval); err != nil {
-		return nil, err
-	}
-	if cfg.PingTimeout, err = durationFromEnv("PING_TIMEOUT", defaultPingTimeout); err != nil {
 		return nil, err
 	}
 	if cfg.ReviveGrace, err = durationFromEnv("REVIVE_GRACE", defaultReviveGrace); err != nil {
@@ -94,4 +113,8 @@ func intFromEnv(name string, fallback int) (int, error) {
 		return 0, fmt.Errorf("%s must be a positive number, got %q", name, value)
 	}
 	return n, nil
+}
+
+func (c *Config) Name() string {
+	return c.Peers[c.ID]
 }

@@ -3,6 +3,7 @@ package health
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"sync"
 	"time"
 )
@@ -15,35 +16,69 @@ type Target struct {
 
 // OnDown is called when a target misses MaxFailures checks in a row.
 // If it returns an error it is retried on the next failed check.
+// It runs inside the monitor's goroutine, so it must not call Stop on its own monitor (deadlock).
 type OnDown func(name string) error
 
+// OnPong is called with the payload of every PONG received (nil if it had none).
+// Like OnDown, it runs inside the monitor's goroutine.
+type OnPong func(name string, payload []byte)
+
 type MonitorSettings struct {
-	Interval    time.Duration // time between PINGs to the same node
-	Timeout     time.Duration // max wait for each PONG
+	Interval    time.Duration // time between PINGs to the same node; a PONG not received before the next PING is lost
 	MaxFailures int           // consecutive failed PINGs to consider the node down
 	Grace       time.Duration // time without checking a node after a successful OnDown
 }
 
 // Monitor checks every target concurrently, each one in its own goroutine.
-// Every target starts as alive, so a node that is still booting has
+// Targets without failures are considered alive, so a node that is still booting has
 // MaxFailures × Interval to answer before being considered down.
-// It can be stopped and started again any number of times.
+// It can be stopped and started again any number of times: the failure counters are kept.
 type Monitor struct {
 	targets  []Target
 	settings MonitorSettings
 	onDown   OnDown
+	onPong   OnPong
 
 	mu     sync.Mutex
 	cancel context.CancelFunc // nil while stopped
 	wg     sync.WaitGroup
+
+	// Separate from mu: Stop holds mu while waiting for the goroutines, which update the counters
+	failuresMu sync.Mutex
+	failures   Failures
 }
 
 func NewMonitor(targets []Target, settings MonitorSettings, onDown OnDown) *Monitor {
-	return &Monitor{targets: targets, settings: settings, onDown: onDown}
+	return &Monitor{targets: targets, settings: settings, onDown: onDown, failures: Failures{}}
+}
+
+// OnPong sets a callback for the payload of every PONG. Call it before Start.
+func (m *Monitor) OnPong(onPong OnPong) {
+	m.onPong = onPong
+}
+
+// Failures returns a copy of the counters of the targets that missed their last checks.
+// Targets that answered are not in it.
+func (m *Monitor) Failures() Failures {
+	m.failuresMu.Lock()
+	defer m.failuresMu.Unlock()
+	return maps.Clone(m.failures)
+}
+
+// SetFailures replaces every counter with the given ones (targets not in it count as alive).
+// A new leader watchdog calls it before Start to continue where the previous one left off.
+func (m *Monitor) SetFailures(failures Failures) {
+	m.failuresMu.Lock()
+	defer m.failuresMu.Unlock()
+	m.failures = Failures{}
+	for _, target := range m.targets {
+		if count := failures[target.Name]; count > 0 {
+			m.failures[target.Name] = count
+		}
+	}
 }
 
 // Start launches the monitoring goroutines. Calling it while already running does nothing.
-// After a Stop, every target starts again as alive with its failure count at zero.
 func (m *Monitor) Start() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -57,7 +92,7 @@ func (m *Monitor) Start() {
 		m.wg.Add(1)
 		go func() {
 			defer m.wg.Done()
-			watch(ctx, target, m.settings, m.onDown)
+			m.watch(ctx, target)
 		}()
 	}
 }
@@ -76,12 +111,11 @@ func (m *Monitor) Stop() {
 	m.cancel = nil
 }
 
-func watch(ctx context.Context, target Target, settings MonitorSettings, onDown OnDown) {
-	ticker := time.NewTicker(settings.Interval)
+func (m *Monitor) watch(ctx context.Context, target Target) {
+	ticker := time.NewTicker(m.settings.Interval)
 	defer ticker.Stop()
 
 	var seq uint32
-	failures := 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -90,34 +124,51 @@ func watch(ctx context.Context, target Target, settings MonitorSettings, onDown 
 		}
 
 		seq++
-		err := Check(target.Addr, seq, settings.Timeout)
+		payload, err := Check(target.Addr, seq, m.settings.Interval)
 		if err == nil {
-			if failures > 0 {
-				slog.Info("Node answered again", "node", target.Name, "failures", failures)
+			if previous := m.resetFailures(target.Name); previous > 0 {
+				slog.Info("Node answered again", "node", target.Name, "failures", previous)
 			}
-			failures = 0
+			if m.onPong != nil {
+				m.onPong(target.Name, payload)
+			}
 			continue
 		}
 
-		failures++
+		failures := m.addFailure(target.Name)
 		slog.Debug("Health check failed", "node", target.Name, "failures", failures, "err", err)
-		if failures < settings.MaxFailures {
+		if failures < m.settings.MaxFailures {
 			continue
 		}
 
 		slog.Warn("Node down", "node", target.Name, "failures", failures, "last_err", err)
-		if err := onDown(target.Name); err != nil {
-			// failures stays at MaxFailures: the next failed check retries onDown
+		if err := m.onDown(target.Name); err != nil {
+			// The counter stays at MaxFailures or more: the next failed check retries onDown
 			slog.Error("While handling node down", "node", target.Name, "err", err)
 			continue
 		}
-		failures = 0
+		m.resetFailures(target.Name)
 
-		if !sleep(ctx, settings.Grace) {
+		if !sleep(ctx, m.settings.Grace) {
 			return
 		}
-		ticker.Reset(settings.Interval)
+		ticker.Reset(m.settings.Interval)
 	}
+}
+
+func (m *Monitor) addFailure(name string) int {
+	m.failuresMu.Lock()
+	defer m.failuresMu.Unlock()
+	m.failures[name]++
+	return m.failures[name]
+}
+
+func (m *Monitor) resetFailures(name string) int {
+	m.failuresMu.Lock()
+	defer m.failuresMu.Unlock()
+	previous := m.failures[name]
+	delete(m.failures, name)
+	return previous
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {
