@@ -41,11 +41,10 @@ func (mf *MetadataFilter) markProcessed(clientID clientid.ID, count uint32) erro
 	)
 }
 
+// onSynced runs before the ack of the sync message that completed the count of the client: if the node crashes in
+// the middle, that message is delivered again and the closing is repeated. Finished marks the output as finished for
+// the client, and the state of the client is removed once both outputs are.
 func (mf *MetadataFilter) onSynced(clientID clientid.ID, target syncTarget) {
-	if !mf.markFinished(clientID, target) {
-		return
-	}
-
 	var err error
 	switch target {
 	case syncImages:
@@ -54,12 +53,9 @@ func (mf *MetadataFilter) onSynced(clientID clientid.ID, target syncTarget) {
 		err = errors.Join(mf.resultQueue.Flush(clientID), mf.resultsSync.Finished(clientID))
 	}
 	if err != nil {
-		// Nothing of the client is removed: once revived, the synchronizer resumes its closing
 		slog.Error("While finishing client output, stopping", "client", clientID, "output", target, "err", err)
 		os.Exit(1)
 	}
-
-	mf.clearFinishedIfDone(clientID)
 }
 
 func (mf *MetadataFilter) onFinished(clientID clientid.ID, target syncTarget, total uint32) error {
@@ -84,35 +80,4 @@ func (mf *MetadataFilter) onFinished(clientID clientid.ID, target syncTarget, to
 
 	slog.Info("Client output finished", "client", clientID, "output", target, "total", total)
 	return nil
-}
-
-func (mf *MetadataFilter) markFinished(clientID clientid.ID, target syncTarget) bool {
-	mf.mu.Lock()
-	defer mf.mu.Unlock()
-
-	targets := mf.finished[clientID]
-	if targets == nil {
-		targets = make(map[syncTarget]bool)
-		mf.finished[clientID] = targets
-	}
-	if targets[target] {
-		return false
-	}
-
-	targets[target] = true
-	return true
-}
-
-func (mf *MetadataFilter) clearFinishedIfDone(clientID clientid.ID) {
-	mf.mu.Lock()
-	defer mf.mu.Unlock()
-
-	targets := mf.finished[clientID]
-	if !targets[syncResults] || !targets[syncImages] {
-		return
-	}
-	delete(mf.finished, clientID)
-	if err := mf.clients.Remove(clientID); err != nil {
-		slog.Error("While removing client state", "client", clientID, "err", err)
-	}
 }

@@ -19,7 +19,10 @@ import (
 	"github.com/Na4chO/tp-escalabilidad/common/persistence"
 )
 
-const eofSender = "eof"
+const (
+	eofSender     = "eof"
+	resultsOutput = "queryResult"
+)
 
 type TopAggregator struct {
 	running            atomic.Bool
@@ -33,7 +36,7 @@ type TopAggregator struct {
 func NewTopAggregator(cfg *config.Config) (*TopAggregator, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
-	clients, err := persistence.NewClientStates[topState](cfg.ClientsStateDir, cfg.SnapshotInterval)
+	clients, err := persistence.NewClientStates[topState](cfg.ClientsStateDir, cfg.SnapshotInterval, []string{resultsOutput})
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +172,7 @@ func (ta *TopAggregator) finishIfComplete(clientID clientid.ID) error {
 	if err := ta.resultQueue.SendEOFWithPayload(clientID, inner.QueryResult{QueryType: inner.QueryTopWords}); err != nil {
 		return fmt.Errorf("sending top EOF: %w", err)
 	}
-	if err := ta.clients.Remove(clientID); err != nil {
+	if err := ta.clients.MarkDone(clientID, resultsOutput); err != nil {
 		return fmt.Errorf("removing client state: %w", err)
 	}
 	slog.Info("Client finished", "client", clientID, "words", len(top))

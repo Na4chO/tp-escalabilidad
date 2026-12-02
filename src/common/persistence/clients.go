@@ -1,12 +1,8 @@
 package persistence
 
 import (
-	"bufio"
 	"bytes"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -42,33 +38,39 @@ type clientState[S State[S]] struct {
 	batches    uint64
 }
 
-const finishedFile = "finished"
-
 type ClientStates[S State[S]] struct {
 	store            *Store
 	snapshotInterval int
 	mu               sync.Mutex
 	clients          map[clientid.ID]*clientState[S]
-	finished         map[clientid.ID]bool
+	finished         *finishedOutputs
 }
 
-func NewClientStates[S State[S]](dir string, snapshotInterval int) (*ClientStates[S], error) {
+// NewClientStates loads the list of finished clients right away, so it is ready for the synchronizers of the node
+// before they recover. outputs are the names of the outputs of the node: a client is finished once all of them are.
+func NewClientStates[S State[S]](dir string, snapshotInterval int, outputs []string) (*ClientStates[S], error) {
 	store, err := NewStore(dir)
 	if err != nil {
 		return nil, err
 	}
-	return &ClientStates[S]{
+	c := &ClientStates[S]{
 		store:            store,
 		snapshotInterval: snapshotInterval,
 		clients:          map[clientid.ID]*clientState[S]{},
-		finished:         map[clientid.ID]bool{},
-	}, nil
+		finished:         newFinishedOutputs(dir, outputs),
+	}
+	if err := c.finished.load(); err != nil {
+		return nil, fmt.Errorf("loading finished clients: %w", err)
+	}
+	return c, nil
+}
+
+// Output returns the part of the list of finished clients of one output of the node
+func (c *ClientStates[S]) Output(name string) Output[S] {
+	return Output[S]{clients: c, name: name}
 }
 
 func (c *ClientStates[S]) Recover(restore func(clientID clientid.ID, state S)) error {
-	if err := c.loadFinished(); err != nil {
-		return fmt.Errorf("loading finished clients: %w", err)
-	}
 	names, err := c.store.Clients()
 	if err != nil {
 		return fmt.Errorf("listing clients: %w", err)
@@ -78,7 +80,8 @@ func (c *ClientStates[S]) Recover(restore func(clientID clientid.ID, state S)) e
 		if err != nil {
 			return err
 		}
-		if c.finished[clientID] {
+		// The node crashed between marking the last output of the client and removing its state
+		if c.finished.all(clientID) {
 			if err := c.store.Remove(name); err != nil {
 				return fmt.Errorf("removing finished client %s: %w", name, err)
 			}
@@ -124,7 +127,7 @@ func (c *ClientStates[S]) View(clientID clientid.ID, view func(state S)) {
 func (c *ClientStates[S]) Seen(clientID clientid.ID, sender string, seq uint64, index uint32) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.finished[clientID] {
+	if c.finished.all(clientID) {
 		return true
 	}
 	client := c.clients[clientID]
@@ -133,6 +136,16 @@ func (c *ClientStates[S]) Seen(clientID clientid.ID, sender string, seq uint64, 
 	}
 	last, ok := client.lastSeen[sender]
 	return ok && position{seq: seq, index: index}.notAfter(last)
+}
+
+func (c *ClientStates[S]) State(clientID clientid.ID) S {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if client := c.clients[clientID]; client != nil {
+		return client.state
+	}
+	var empty S
+	return empty
 }
 
 func (c *ClientStates[S]) NextSeq(clientID clientid.ID) uint64 {
@@ -166,7 +179,7 @@ func (c *ClientStates[S]) Commit(clientID clientid.ID, sender string, seq uint64
 	client.batches++
 
 	client.walRecords++
-	if client.walRecords < c.snapshotInterval {
+	if c.snapshotInterval == 0 || client.walRecords < c.snapshotInterval {
 		return nil
 	}
 	if err := c.store.Snapshot(clientID.String(), c.encodeSnapshot(client)); err != nil {
@@ -176,49 +189,44 @@ func (c *ClientStates[S]) Commit(clientID clientid.ID, sender string, seq uint64
 	return nil
 }
 
-func (c *ClientStates[S]) Remove(clientID clientid.ID) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.markFinished(clientID); err != nil {
-		return err
-	}
-	delete(c.clients, clientID)
-	return c.store.Remove(clientID.String())
-}
-
-func (c *ClientStates[S]) markFinished(clientID clientid.ID) error {
-	file, err := os.OpenFile(filepath.Join(c.store.dir, finishedFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+func (c *ClientStates[S]) Records(clientID clientid.ID, handle func(batch []byte) error) error {
+	_, records, err := c.store.Load(clientID.String())
 	if err != nil {
 		return err
 	}
-	if _, err := file.WriteString(clientID.String() + "\n"); err != nil {
-		return errors.Join(err, file.Close())
-	}
-	if err := errors.Join(file.Sync(), file.Close()); err != nil {
-		return err
-	}
-	c.finished[clientID] = true
-	return nil
-}
-
-func (c *ClientStates[S]) loadFinished() error {
-	data, err := os.ReadFile(filepath.Join(c.store.dir, finishedFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	complete := bytes.Count(data, []byte("\n"))
-	for line := 0; line < complete && scanner.Scan(); line++ {
-		clientID, err := clientid.Parse(scanner.Text())
+	for _, record := range records {
+		_, _, batch, err := decodeRecord(record)
 		if err != nil {
 			return err
 		}
-		c.finished[clientID] = true
+		if err := handle(batch); err != nil {
+			return err
+		}
 	}
-	return scanner.Err()
+	return nil
+}
+
+// Finished tells whether every output of the node finished the client: its state is gone and its messages are
+// discarded
+func (c *ClientStates[S]) Finished(clientID clientid.ID) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.finished.all(clientID)
+}
+
+// MarkDone persists that the output finished the client. Once all the outputs did, the state of the client is
+// removed. Marking it again only removes what a crash left.
+func (c *ClientStates[S]) MarkDone(clientID clientid.ID, output string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.finished.mark(clientID, output); err != nil {
+		return fmt.Errorf("marking output %s as finished: %w", output, err)
+	}
+	if !c.finished.all(clientID) {
+		return nil
+	}
+	delete(c.clients, clientID)
+	return c.store.Remove(clientID.String())
 }
 
 func encodeRecord(sender string, seen position, batch []byte) []byte {

@@ -25,6 +25,7 @@ import (
 
 const (
 	syncExchange      = "image_fetcher_sync"
+	resultsOutput     = "queryResult"
 	fetchAttempts     = 5
 	fetchRetryBackoff = time.Second
 	maxRetryWait      = time.Minute
@@ -46,7 +47,7 @@ type ImageFetcher struct {
 func NewImageFetcher(cfg *config.Config) (*ImageFetcher, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
-	clients, err := persistence.NewClientStates[counts](cfg.ClientsStateDir, cfg.SnapshotInterval)
+	clients, err := persistence.NewClientStates[counts](cfg.ClientsStateDir, cfg.SnapshotInterval, []string{resultsOutput})
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +74,8 @@ func NewImageFetcher(cfg *config.Config) (*ImageFetcher, error) {
 		clients:          clients,
 	}
 
-	f.synchronizer, err = synchronizer.NewSynchronizer(strconv.Itoa(cfg.Partition), cfg.Instances, syncExchange, cfg.SyncStateDir, connSettings, f.onSynced, f.onFinished)
+	f.synchronizer, err = synchronizer.NewSynchronizer(strconv.Itoa(cfg.Partition), cfg.Instances, syncExchange, cfg.SyncStateDir, connSettings,
+		clients.Output(resultsOutput), f.onSynced, f.onFinished)
 	if err != nil {
 		candidates.Close()
 		resultQueue.Close()
@@ -215,14 +217,13 @@ func (f *ImageFetcher) sendResult(clientID clientid.ID, position uint32, metadat
 	return nil
 }
 
+// onSynced runs before the ack of the sync message that completed the count of the client: if the node crashes in
+// the middle, that message is delivered again and the closing is repeated. Finished marks the only output of the node
+// as finished for the client, which removes its state.
 func (f *ImageFetcher) onSynced(clientID clientid.ID) {
 	if err := errors.Join(f.resultQueue.Flush(clientID), f.synchronizer.Finished(clientID)); err != nil {
-		// Nothing of the client is removed: once revived, the synchronizer resumes its closing
 		slog.Error("While finishing client, stopping", "client", clientID, "err", err)
 		os.Exit(1)
-	}
-	if err := f.clients.Remove(clientID); err != nil {
-		slog.Error("While removing client state", "client", clientID, "err", err)
 	}
 }
 

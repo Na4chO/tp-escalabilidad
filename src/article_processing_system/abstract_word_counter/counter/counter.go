@@ -1,63 +1,67 @@
 package counter
 
 import (
+	"bytes"
 	"fmt"
 	"log/slog"
 	"os"
 	"sync"
 
+	"github.com/Na4chO/tp-escalabilidad/article_processing_system/abstract_word_counter/config"
 	"github.com/Na4chO/tp-escalabilidad/common"
 	clientid "github.com/Na4chO/tp-escalabilidad/common/client_id"
 	"github.com/Na4chO/tp-escalabilidad/common/external"
 	"github.com/Na4chO/tp-escalabilidad/common/inner"
 	"github.com/Na4chO/tp-escalabilidad/common/middleware"
+	"github.com/Na4chO/tp-escalabilidad/common/persistence"
 	"github.com/Na4chO/tp-escalabilidad/common/synchronizer"
 )
 
-const countsDir = "counts"
-
-type pending struct {
-	synced bool
-	avg    *float64
-}
+const resultsOutput = "queryResult"
 
 type Counter struct {
 	input        *common.PacketQueue[inner.AbstractWordCount]
 	synchronizer *synchronizer.Synchronizer
 	averages     middleware.Router
 	results      *common.PacketQueue[inner.QueryResult]
-	countsDir    string
-
-	mu      sync.Mutex
-	pending map[clientid.ID]*pending
+	sender       string
+	clients      *persistence.ClientStates[state]
+	closing      sync.Mutex // the closing can be triggered by the synchronizer and by the average at the same time
 }
 
-func NewCounter(instanceID string, instances int, syncStateDir string, connSettings middleware.ConnSettings, batchSize int) (*Counter, error) {
-	if err := os.MkdirAll(countsDir, 0o755); err != nil {
-		return nil, fmt.Errorf("creating counts directory: %w", err)
+func NewCounter(cfg *config.Config) (*Counter, error) {
+	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
+	// Without snapshots: the closing goes through every word count of the client in the WAL
+	clients, err := persistence.NewClientStates[state](cfg.ClientsStateDir, 0, []string{resultsOutput})
+	if err != nil {
+		return nil, err
 	}
 
-	c := &Counter{countsDir: countsDir, pending: map[clientid.ID]*pending{}}
+	c := &Counter{
+		sender:  "abstract_word_counter_" + cfg.InstanceID,
+		clients: clients,
+	}
 
-	input, err := common.NewPacketQueue[inner.AbstractWordCount](common.QueueAbstractsFrom2021, connSettings, batchSize)
+	input, err := common.NewPartitionConsumer[inner.AbstractWordCount](common.ExchangeAbstractsFrom2021, cfg.Instance, connSettings, cfg.BatchSize)
 	if err != nil {
 		return nil, fmt.Errorf("creating input queue: %w", err)
 	}
 
-	syncer, err := synchronizer.NewSynchronizer(instanceID, instances, "abstract_word_counter_sync", syncStateDir, connSettings, c.onSynced, c.onFinished)
+	syncer, err := synchronizer.NewSynchronizer(cfg.InstanceID, cfg.Instances, "abstract_word_counter_sync", cfg.SyncStateDir, connSettings,
+		clients.Output(resultsOutput), c.onSynced, c.onFinished)
 	if err != nil {
 		input.Close()
 		return nil, fmt.Errorf("creating synchronizer: %w", err)
 	}
 
-	averages, err := middleware.CreateExchangeMiddleware(common.ExchangeAverages, []string{common.KeyAverage}, connSettings, common.InstanceQueue(common.ExchangeAverages, instanceID))
+	averages, err := middleware.CreateExchangeMiddleware(common.ExchangeAverages, []string{common.KeyAverage}, connSettings, common.InstanceQueue(common.ExchangeAverages, cfg.InstanceID))
 	if err != nil {
 		input.Close()
 		syncer.Close()
 		return nil, fmt.Errorf("creating averages exchange: %w", err)
 	}
 
-	results, err := common.NewPacketQueue[inner.QueryResult](common.QueueQueryResult, connSettings, batchSize)
+	results, err := common.NewPacketQueue[inner.QueryResult](common.QueueQueryResult, connSettings, cfg.BatchSize)
 	if err != nil {
 		input.Close()
 		syncer.Close()
@@ -69,6 +73,16 @@ func NewCounter(instanceID string, instances int, syncStateDir string, connSetti
 	c.synchronizer = syncer
 	c.averages = averages
 	c.results = results
+
+	err = clients.Recover(func(clientID clientid.ID, total state) {
+		syncer.Restore(clientID, total.processed, 0)
+		slog.Info("Client state recovered", "client", clientID, "processed", total.processed,
+			"has_average", total.hasAverage, "average", total.average)
+	})
+	if err != nil {
+		c.Close()
+		return nil, fmt.Errorf("recovering state: %w", err)
+	}
 	return c, nil
 }
 
@@ -101,50 +115,102 @@ func (c *Counter) Close() {
 	c.results.Close()
 }
 
-func (c *Counter) handleInput(packet external.Packet[inner.AbstractWordCount], ack func(), nack func()) {
+func (c *Counter) handleInput(packet external.Packet[inner.AbstractWordCount], ack func(), _ func()) {
+	var err error
 	if packet.IsEof {
-		if err := c.handleEof(packet.ClientID, packet.Total); err != nil {
-			slog.Error("While handling word counts EOF", "client", packet.ClientID, "err", err)
-			nack()
-			return
-		}
-		ack()
-		return
+		err = c.synchronizer.EndOfData(packet.ClientID, packet.Total)
+	} else {
+		err = c.handleWordCounts(packet)
 	}
-
-	if err := c.handleWordCounts(packet.ClientID, packet.Items); err != nil {
-		slog.Error("While handling word counts", "client", packet.ClientID, "err", err)
-		nack()
-		return
-	}
-
-	if err := c.synchronizer.Processed(packet.ClientID, uint32(len(packet.Items))); err != nil {
-		slog.Error("While marking word counts as processed", "client", packet.ClientID, "err", err)
+	if err != nil {
+		slog.Error("While handling word counts, stopping", "client", packet.ClientID, "err", err)
+		os.Exit(1)
 	}
 	ack()
 }
 
-func (c *Counter) handleWordCounts(clientID clientid.ID, batch []inner.AbstractWordCount) error {
-	for _, wordCount := range batch {
-		if err := appendCount(c.countsDir, clientID, wordCount.Url, wordCount.Count); err != nil {
-			return fmt.Errorf("storing word count: %w", err)
-		}
+func (c *Counter) handleWordCounts(packet external.Packet[inner.AbstractWordCount]) error {
+	clientID := packet.ClientID
+	if c.clients.Seen(clientID, packet.Sender, packet.Seq, packet.Index) {
+		slog.Info("Discarding duplicated batch", "client", clientID, "sender", packet.Sender, "seq", packet.Seq)
+		return nil
 	}
-	return nil
+	if err := c.clients.Commit(clientID, packet.Sender, packet.Seq, packet.Index, encodeCounts(packet.Items)); err != nil {
+		return err
+	}
+	return c.synchronizer.Processed(clientID, uint32(len(packet.Items)))
 }
 
-func (c *Counter) handleEof(clientID clientid.ID, total uint32) error {
-	return c.synchronizer.EndOfData(clientID, total)
-}
-
-func (c *Counter) handleAverage(packet external.Packet[inner.Average], ack func(), nack func()) {
-	avg := packet.Payload.Average
-	c.filterIfReady(packet.ClientID, func(p *pending) { p.avg = &avg })
+// handleAverage tries the closing even if the average is repeated: it is delivered again when the node crashed while
+// closing the client after storing it
+func (c *Counter) handleAverage(packet external.Packet[inner.Average], ack func(), _ func()) {
+	clientID := packet.ClientID
+	if c.clients.Seen(clientID, packet.Sender, packet.Seq, packet.Index) {
+		slog.Info("Discarding duplicated average", "client", clientID, "sender", packet.Sender, "seq", packet.Seq)
+	} else if err := c.clients.Commit(clientID, packet.Sender, packet.Seq, packet.Index, encodeAverage(packet.Payload.Average)); err != nil {
+		slog.Error("While storing average, stopping", "client", clientID, "err", err)
+		os.Exit(1)
+	}
+	c.closeIfReady(clientID)
 	ack()
 }
 
+// onSynced runs before the ack of the sync message that completed the counts of the client
 func (c *Counter) onSynced(clientID clientid.ID) {
-	c.filterIfReady(clientID, func(p *pending) { p.synced = true })
+	c.closeIfReady(clientID)
+}
+
+// closeIfReady filters the client once it has both its average and all its word counts among the peers. It is called
+// before the ack of whichever of the two arrives last, so a crash while closing delivers that message again and the
+// closing is repeated. Both conditions come from disk (the average from the WAL of the client, the counts from the
+// WAL of the synchronizer), so they are still known after a crash.
+func (c *Counter) closeIfReady(clientID clientid.ID) {
+	c.closing.Lock()
+	defer c.closing.Unlock()
+
+	if !c.clients.State(clientID).hasAverage || !c.synchronizer.Consumed(clientID) {
+		return
+	}
+	if err := c.filter(clientID); err != nil {
+		slog.Error("While filtering client, stopping", "client", clientID, "err", err)
+		os.Exit(1)
+	}
+}
+
+// filter can run more than once for a client after a crash: the results come out with the same numbers, so the
+// server discards them, and the sent count is set instead of added. Finished marks the output as finished, which
+// removes the state of the client.
+func (c *Counter) filter(clientID clientid.ID) error {
+	total := c.clients.State(clientID)
+	c.results.StartBatch(clientID, c.sender, c.clients.NextSeq(clientID))
+
+	var passed uint32
+	err := c.clients.Records(clientID, func(batch []byte) error {
+		if bytes.HasPrefix(batch, []byte(averagePrefix)) {
+			return nil
+		}
+		return scanCounts(batch, func(url string, count uint32) error {
+			if float64(count) <= total.average {
+				return nil
+			}
+			passed++
+			return c.results.SendData(clientID, inner.QueryResult{
+				QueryType: inner.QueryAbstractAboveAverage,
+				Url:       url,
+				WordCount: count,
+			})
+		})
+	})
+	if err != nil {
+		return err
+	}
+	if err := c.results.Flush(clientID); err != nil {
+		return err
+	}
+	slog.Info("Client filtered", "client", clientID, "average", total.average, "articles", total.processed, "passed", passed)
+
+	c.synchronizer.SetSent(clientID, passed)
+	return c.synchronizer.Finished(clientID)
 }
 
 func (c *Counter) onFinished(clientID clientid.ID, total uint32) error {
@@ -159,67 +225,4 @@ func (c *Counter) onFinished(clientID clientid.ID, total uint32) error {
 	}
 	slog.Info("Client finished", "client", clientID, "total", total)
 	return nil
-}
-
-func (c *Counter) filterIfReady(clientID clientid.ID, update func(*pending)) {
-	c.mu.Lock()
-	p := c.pending[clientID]
-	if p == nil {
-		p = &pending{}
-		c.pending[clientID] = p
-	}
-	update(p)
-	ready := p.synced && p.avg != nil
-	if ready {
-		delete(c.pending, clientID)
-	}
-	c.mu.Unlock()
-
-	if ready {
-		go c.filter(clientID, *p.avg)
-	}
-}
-
-func (c *Counter) filter(clientID clientid.ID, average float64) {
-	if err := c.sendResults(clientID, average); err != nil {
-		slog.Error("While sending results", "client", clientID, "err", err)
-	}
-	if err := removeCounts(c.countsDir, clientID); err != nil {
-		slog.Error("While removing counts file", "client", clientID, "err", err)
-	}
-	if err := c.results.Flush(clientID); err != nil {
-		slog.Error("While flushing results", "client", clientID, "err", err)
-	}
-	if err := c.synchronizer.Finished(clientID); err != nil {
-		slog.Error("While sending finished", "client", clientID, "err", err)
-	}
-}
-
-func (c *Counter) sendResults(clientID clientid.ID, average float64) error {
-	articles, passed := 0, 0
-	err := scanCounts(c.countsDir, clientID, func(url string, count uint32) error {
-		articles++
-		if float64(count) <= average {
-			return nil
-		}
-		if err := c.sendResult(clientID, url, count); err != nil {
-			return err
-		}
-		passed++
-		c.synchronizer.Sent(clientID, 1)
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	slog.Info("Client filtered", "client", clientID, "average", average, "articles", articles, "passed", passed)
-	return nil
-}
-
-func (c *Counter) sendResult(clientID clientid.ID, url string, count uint32) error {
-	return c.results.SendData(clientID, inner.QueryResult{
-		QueryType: inner.QueryAbstractAboveAverage,
-		Url:       url,
-		WordCount: count,
-	})
 }

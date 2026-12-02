@@ -43,11 +43,10 @@ func (fc *FrequencyCollector) markProcessed(clientID clientid.ID, count uint32) 
 	)
 }
 
+// onSynced runs before the ack of the sync message that completed the count of the client: if the node crashes in
+// the middle, that message is delivered again and the closing is repeated. Finished marks the output as finished for
+// the client, and the state of the client is removed once both outputs are: the partial top is computed from it.
 func (fc *FrequencyCollector) onSynced(clientID clientid.ID, target syncTarget) {
-	if !fc.markFinished(clientID, target) {
-		return
-	}
-
 	var err error
 	switch target {
 	case syncPartialTops:
@@ -59,10 +58,10 @@ func (fc *FrequencyCollector) onSynced(clientID clientid.ID, target syncTarget) 
 		slog.Error("While finishing client output, stopping", "client", clientID, "output", target, "err", err)
 		os.Exit(1)
 	}
-
-	fc.clearFinishedIfDone(clientID)
 }
 
+// flushPartialTop numbers the top by the batches of the client, so if it is sent again after a crash it comes out
+// with the same number and the top aggregator discards it
 func (fc *FrequencyCollector) flushPartialTop(clientID clientid.ID) error {
 	var top []inner.WordCount
 	fc.clients.View(clientID, func(state freqState) { top = fc.topWords(state) })
@@ -121,35 +120,4 @@ func (fc *FrequencyCollector) sendPartialTop(clientID clientid.ID, packet extern
 	partition := common.ClientPartition(clientID, fc.topAggregatorAmount)
 	key := common.PartitionKey(common.ExchangePartialTops, partition)
 	return fc.partialTopsExchange.SendTo(key, middleware.Message{Body: string(data)})
-}
-
-func (fc *FrequencyCollector) markFinished(clientID clientid.ID, target syncTarget) bool {
-	fc.mu.Lock()
-	defer fc.mu.Unlock()
-
-	targets := fc.finished[clientID]
-	if targets == nil {
-		targets = make(map[syncTarget]bool)
-		fc.finished[clientID] = targets
-	}
-	if targets[target] {
-		return false
-	}
-
-	targets[target] = true
-	return true
-}
-
-func (fc *FrequencyCollector) clearFinishedIfDone(clientID clientid.ID) {
-	fc.mu.Lock()
-	defer fc.mu.Unlock()
-
-	targets := fc.finished[clientID]
-	if !targets[syncPartialTops] || !targets[syncResults] {
-		return
-	}
-	delete(fc.finished, clientID)
-	if err := fc.clients.Remove(clientID); err != nil {
-		slog.Error("While removing client state", "client", clientID, "err", err)
-	}
 }

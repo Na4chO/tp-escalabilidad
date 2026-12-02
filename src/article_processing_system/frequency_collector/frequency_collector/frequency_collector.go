@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
-	"sync"
 	"syscall"
 
 	"github.com/Na4chO/tp-escalabilidad/article_processing_system/frequency_collector/config"
@@ -31,15 +30,13 @@ type FrequencyCollector struct {
 
 	sender  string
 	clients *persistence.ClientStates[freqState]
-
-	mu       sync.Mutex
-	finished map[clientid.ID]map[syncTarget]bool
 }
 
 func NewFrequencyCollector(cfg *config.Config) (*FrequencyCollector, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
-	clients, err := persistence.NewClientStates[freqState](cfg.ClientsStateDir, cfg.SnapshotInterval)
+	clients, err := persistence.NewClientStates[freqState](cfg.ClientsStateDir, cfg.SnapshotInterval,
+		[]string{syncPartialTops.String(), syncResults.String()})
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +73,6 @@ func NewFrequencyCollector(cfg *config.Config) (*FrequencyCollector, error) {
 		resultQueue:         resultQueue,
 		sender:              "frequency_collector_" + strconv.Itoa(cfg.ID),
 		clients:             clients,
-		finished:            make(map[clientid.ID]map[syncTarget]bool),
 	}
 
 	instanceID := strconv.Itoa(cfg.ID)
@@ -114,6 +110,7 @@ func (fc *FrequencyCollector) createSynchronizer(instanceID string, cfg *config.
 		exchangeName,
 		stateDir,
 		connSettings,
+		fc.clients.Output(target.String()),
 		func(clientID clientid.ID) { fc.onSynced(clientID, target) },
 		func(clientID clientid.ID, total uint32) error { return fc.onFinished(clientID, target, total) },
 	)
