@@ -499,8 +499,127 @@ services:
       abstract_word_counter_2:
         condition: service_started
     environment:
-      - WATCHDOG_ID=0
+      - ID=0
+      - WATCHDOG_AMOUNT=3
+      - WATCHDOG_PREFIX=watchdog
       - HEALTH_PORT=9000
+      - ELECTION_PORT=9001
+      - NODES=metadata_filter_0,metadata_filter_1,metadata_filter_2,image_fetcher_0,image_fetcher_1,abstract_preprocessing_0,abstract_preprocessing_1,abstract_preprocessing_2,frequency_collector_0,frequency_collector_1,frequency_collector_2,top_aggregator_0,top_aggregator_1,top_aggregator_2,average_calculator_0,average_calculator_1,average_calculator_2,abstract_word_counter_0,abstract_word_counter_1,abstract_word_counter_2
+
+  watchdog_1:
+    build:
+      context: ./src
+      dockerfile: watchdog/Dockerfile
+    container_name: watchdog_1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      metadata_filter_0:
+        condition: service_started
+      metadata_filter_1:
+        condition: service_started
+      metadata_filter_2:
+        condition: service_started
+      image_fetcher_0:
+        condition: service_started
+      image_fetcher_1:
+        condition: service_started
+      abstract_preprocessing_0:
+        condition: service_started
+      abstract_preprocessing_1:
+        condition: service_started
+      abstract_preprocessing_2:
+        condition: service_started
+      frequency_collector_0:
+        condition: service_started
+      frequency_collector_1:
+        condition: service_started
+      frequency_collector_2:
+        condition: service_started
+      top_aggregator_0:
+        condition: service_started
+      top_aggregator_1:
+        condition: service_started
+      top_aggregator_2:
+        condition: service_started
+      average_calculator_0:
+        condition: service_started
+      average_calculator_1:
+        condition: service_started
+      average_calculator_2:
+        condition: service_started
+      abstract_word_counter_0:
+        condition: service_started
+      abstract_word_counter_1:
+        condition: service_started
+      abstract_word_counter_2:
+        condition: service_started
+    environment:
+      - ID=1
+      - WATCHDOG_AMOUNT=3
+      - WATCHDOG_PREFIX=watchdog
+      - HEALTH_PORT=9000
+      - ELECTION_PORT=9001
+      - NODES=metadata_filter_0,metadata_filter_1,metadata_filter_2,image_fetcher_0,image_fetcher_1,abstract_preprocessing_0,abstract_preprocessing_1,abstract_preprocessing_2,frequency_collector_0,frequency_collector_1,frequency_collector_2,top_aggregator_0,top_aggregator_1,top_aggregator_2,average_calculator_0,average_calculator_1,average_calculator_2,abstract_word_counter_0,abstract_word_counter_1,abstract_word_counter_2
+
+  watchdog_2:
+    build:
+      context: ./src
+      dockerfile: watchdog/Dockerfile
+    container_name: watchdog_2
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      metadata_filter_0:
+        condition: service_started
+      metadata_filter_1:
+        condition: service_started
+      metadata_filter_2:
+        condition: service_started
+      image_fetcher_0:
+        condition: service_started
+      image_fetcher_1:
+        condition: service_started
+      abstract_preprocessing_0:
+        condition: service_started
+      abstract_preprocessing_1:
+        condition: service_started
+      abstract_preprocessing_2:
+        condition: service_started
+      frequency_collector_0:
+        condition: service_started
+      frequency_collector_1:
+        condition: service_started
+      frequency_collector_2:
+        condition: service_started
+      top_aggregator_0:
+        condition: service_started
+      top_aggregator_1:
+        condition: service_started
+      top_aggregator_2:
+        condition: service_started
+      average_calculator_0:
+        condition: service_started
+      average_calculator_1:
+        condition: service_started
+      average_calculator_2:
+        condition: service_started
+      abstract_word_counter_0:
+        condition: service_started
+      abstract_word_counter_1:
+        condition: service_started
+      abstract_word_counter_2:
+        condition: service_started
+    environment:
+      - ID=2
+      - WATCHDOG_AMOUNT=3
+      - WATCHDOG_PREFIX=watchdog
+      - HEALTH_PORT=9000
+      - ELECTION_PORT=9001
       - NODES=metadata_filter_0,metadata_filter_1,metadata_filter_2,image_fetcher_0,image_fetcher_1,abstract_preprocessing_0,abstract_preprocessing_1,abstract_preprocessing_2,frequency_collector_0,frequency_collector_1,frequency_collector_2,top_aggregator_0,top_aggregator_1,top_aggregator_2,average_calculator_0,average_calculator_1,average_calculator_2,abstract_word_counter_0,abstract_word_counter_1,abstract_word_counter_2
 
   rabbitmq:
