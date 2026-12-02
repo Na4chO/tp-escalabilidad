@@ -20,24 +20,24 @@ const syncKey = "sync"
 type SyncedCallback func(clientID clientid.ID)
 type FinishedCallback func(clientID clientid.ID, total uint32) error
 
+type Output interface {
+	Done(clientID clientid.ID) bool
+	MarkDone(clientID clientid.ID) error
+}
+
 type Synchronizer struct {
-	instanceID  string
-	exchange    middleware.Router
-	onSynced    SyncedCallback
-	onFinished  FinishedCallback
-	store       *persistence.Store
-	mu          sync.Mutex
-	processed   map[clientid.ID]uint32
-	sent        map[clientid.ID]uint32
-	closing     map[clientid.ID]bool
-	totals      map[clientid.ID]uint32
-	coordinator map[clientid.ID]bool
-	peerCounts  map[clientid.ID]map[string]uint32
-	peerSent    map[clientid.ID]map[string]uint32
+	instanceID string
+	exchange   middleware.Router
+	output     Output
+	onSynced   SyncedCallback
+	onFinished FinishedCallback
+	store      *persistence.Store
+	mu         sync.Mutex
+	clients    map[clientid.ID]*clientSync
 }
 
 func NewSynchronizer(instanceID string, instances int, exchangeName string, stateDir string, connSettings middleware.ConnSettings,
-	onSynced SyncedCallback, onFinished FinishedCallback) (*Synchronizer, error) {
+	output Output, onSynced SyncedCallback, onFinished FinishedCallback) (*Synchronizer, error) {
 	store, err := persistence.NewStore(stateDir)
 	if err != nil {
 		return nil, err
@@ -56,18 +56,13 @@ func NewSynchronizer(instanceID string, instances int, exchangeName string, stat
 	}
 
 	s := &Synchronizer{
-		instanceID:  instanceID,
-		exchange:    exchange,
-		onSynced:    onSynced,
-		onFinished:  onFinished,
-		store:       store,
-		processed:   map[clientid.ID]uint32{},
-		sent:        map[clientid.ID]uint32{},
-		closing:     map[clientid.ID]bool{},
-		totals:      map[clientid.ID]uint32{},
-		coordinator: map[clientid.ID]bool{},
-		peerCounts:  map[clientid.ID]map[string]uint32{},
-		peerSent:    map[clientid.ID]map[string]uint32{},
+		instanceID: instanceID,
+		exchange:   exchange,
+		output:     output,
+		onSynced:   onSynced,
+		onFinished: onFinished,
+		store:      store,
+		clients:    map[clientid.ID]*clientSync{},
 	}
 	if err := s.recover(); err != nil {
 		exchange.Close()
@@ -93,89 +88,125 @@ func (s *Synchronizer) Processed(clientID clientid.ID, count uint32) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.processed[clientID] += count
-	if !s.closing[clientID] {
+	client := s.client(clientID)
+	client.processed += count
+	if !client.closing {
 		return nil
 	}
 
-	return s.sendCount(clientID)
+	return s.sendCount(clientID, client)
 }
 
 func (s *Synchronizer) Restore(clientID clientid.ID, processed uint32, sent uint32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.processed[clientID] = processed
-	s.sent[clientID] = sent
+	client := s.client(clientID)
+	client.processed = processed
+	client.sent = sent
 }
 
 func (s *Synchronizer) EndOfData(clientID clientid.ID, total uint32) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.output.Done(clientID) {
+		slog.Info("Discarding EOF of a finished client", "client", clientID)
+		return nil
+	}
 	if err := s.record(clientID, fmt.Sprintf("EOF %d", total)); err != nil {
 		return err
 	}
-	return s.sendCount(clientID)
+	return s.sendCount(clientID, s.client(clientID))
 }
 
 func (s *Synchronizer) Sent(clientID clientid.ID, count uint32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.sent[clientID] += count
+	s.client(clientID).sent += count
+}
+
+// SetSent is for nodes that compute everything they send for the client at once, when closing it: computing it
+// again after a crash sets the same count instead of adding it twice
+func (s *Synchronizer) SetSent(clientID clientid.ID, count uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.client(clientID).sent = count
+}
+
+// Consumed tells whether all the data of the client was processed among the peers. It comes from the recorded counts,
+// so it is still known after a crash.
+func (s *Synchronizer) Consumed(clientID clientid.ID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	client := s.clients[clientID]
+	return client != nil && client.closing && client.consumed()
 }
 
 func (s *Synchronizer) Finished(clientID clientid.ID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if err := s.send(clientID, inner.PeerCount{Instance: s.instanceID, Count: s.sent[clientID], Finished: true}); err != nil {
+	client := s.client(clientID)
+	if err := s.send(clientID, client, inner.PeerCount{Instance: s.instanceID, Count: client.sent, Finished: true}); err != nil {
 		return err
 	}
 
-	if !s.coordinator[clientID] {
-		s.cleanup(clientID)
+	if !client.coordinator {
+		return s.cleanup(clientID)
 	}
 	return nil
 }
 
 func (s *Synchronizer) handleSync(packet external.Packet[inner.PeerCount], ack func(), _ func()) {
+	clientID := packet.ClientID
+	var synced bool
 	var err error
 	s.mu.Lock()
-	if packet.Payload.Finished {
-		err = s.handleFinished(packet.ClientID, packet.Payload)
-	} else {
-		err = s.handleCount(packet.ClientID, packet.Total, packet.Payload)
+	switch {
+	case s.output.Done(clientID):
+		slog.Debug("Discarding sync message of a finished client", "client", clientID, "instance", packet.Payload.Instance)
+	case packet.Payload.Finished:
+		err = s.handleFinished(clientID, packet.Payload)
+	default:
+		synced, err = s.handleCount(clientID, packet.Total, packet.Payload)
 	}
 	s.mu.Unlock()
 	if err != nil {
 		// Ante cualquier error en el manejo en un paquete, se detiene el proceso y se espera a ser reanimado por el Watchdog. Revisar como solucionar esto con NACK
-		slog.Error("While persisting sync message, stopping", "client", packet.ClientID, "err", err)
+		slog.Error("While persisting sync message, stopping", "client", clientID, "err", err)
 		os.Exit(1)
+	}
+	if synced {
+		s.onSynced(clientID)
 	}
 	ack()
 }
 
-func (s *Synchronizer) handleCount(clientID clientid.ID, total uint32, peer inner.PeerCount) error {
-	wasClosing := s.closing[clientID]
+func (s *Synchronizer) handleCount(clientID clientid.ID, total uint32, peer inner.PeerCount) (bool, error) {
+	client := s.client(clientID)
+	wasClosing := client.closing
 	if err := s.record(clientID, fmt.Sprintf("PEER %s %d %d", peer.Instance, peer.Count, total)); err != nil {
-		return err
+		return false, err
 	}
-	if !wasClosing && s.processed[clientID] > 0 {
-		if err := s.sendCount(clientID); err != nil {
+	if !wasClosing && client.processed > 0 {
+		if err := s.sendCount(clientID, client); err != nil {
 			slog.Error("While sending count", "client", clientID, "err", err)
 		}
 	}
 
-	if s.isConsumed(clientID) {
-		go s.onSynced(clientID)
+	if !client.consumed() || client.synced {
+		return false, nil
 	}
-	return nil
+	client.synced = true
+	return true, nil
 }
 
 func (s *Synchronizer) handleFinished(clientID clientid.ID, peer inner.PeerCount) error {
-	if !s.coordinator[clientID] {
+	if client := s.clients[clientID]; client == nil || !client.coordinator {
 		return nil
 	}
 	if err := s.record(clientID, fmt.Sprintf("FINISHED %s %d", peer.Instance, peer.Count)); err != nil {
@@ -185,42 +216,38 @@ func (s *Synchronizer) handleFinished(clientID clientid.ID, peer inner.PeerCount
 }
 
 func (s *Synchronizer) checkFinished(clientID clientid.ID) error {
-	if !s.coordinator[clientID] {
+	client := s.clients[clientID]
+	if client == nil || !client.coordinator {
 		return nil
 	}
-
-	var total uint32
-	for instance := range s.peerCounts[clientID] {
-		sent, ok := s.peerSent[clientID][instance]
-		if !ok {
-			return nil
-		}
-		total += sent
+	total, ok := client.sentTotal()
+	if !ok {
+		return nil
 	}
 
 	if err := s.onFinished(clientID, total); err != nil {
 		return err
 	}
-	s.cleanup(clientID)
-	return nil
+	return s.cleanup(clientID)
 }
 
-func (s *Synchronizer) isConsumed(clientID clientid.ID) bool {
-	var consumed uint32
-	for _, count := range s.peerCounts[clientID] {
-		consumed += count
+func (s *Synchronizer) client(clientID clientid.ID) *clientSync {
+	client := s.clients[clientID]
+	if client == nil {
+		client = newClientSync()
+		s.clients[clientID] = client
 	}
-	return consumed == s.totals[clientID]
+	return client
 }
 
-func (s *Synchronizer) sendCount(clientID clientid.ID) error {
-	return s.send(clientID, inner.PeerCount{Instance: s.instanceID, Count: s.processed[clientID]})
+func (s *Synchronizer) sendCount(clientID clientid.ID, client *clientSync) error {
+	return s.send(clientID, client, inner.PeerCount{Instance: s.instanceID, Count: client.processed})
 }
 
-func (s *Synchronizer) send(clientID clientid.ID, payload inner.PeerCount) error {
+func (s *Synchronizer) send(clientID clientid.ID, client *clientSync, payload inner.PeerCount) error {
 	data, err := external.Packet[inner.PeerCount]{
 		ClientID: clientID,
-		Total:    s.totals[clientID],
+		Total:    client.total,
 		Payload:  payload,
 	}.Encode()
 	if err != nil {
@@ -229,22 +256,13 @@ func (s *Synchronizer) send(clientID clientid.ID, payload inner.PeerCount) error
 	return s.exchange.Send(middleware.Message{Body: string(data)})
 }
 
-func (s *Synchronizer) cleanup(clientID clientid.ID) {
-	delete(s.processed, clientID)
-	delete(s.sent, clientID)
-	delete(s.closing, clientID)
-	delete(s.totals, clientID)
-	delete(s.coordinator, clientID)
-	delete(s.peerCounts, clientID)
-	delete(s.peerSent, clientID)
+func (s *Synchronizer) cleanup(clientID clientid.ID) error {
+	if err := s.output.MarkDone(clientID); err != nil {
+		return err
+	}
+	delete(s.clients, clientID)
 	if err := s.store.Remove(clientID.String()); err != nil {
 		slog.Error("While removing sync state", "client", clientID, "err", err)
 	}
-}
-
-func peerCount(counts map[clientid.ID]map[string]uint32, clientID clientid.ID) map[string]uint32 {
-	if counts[clientID] == nil {
-		counts[clientID] = map[string]uint32{}
-	}
-	return counts[clientID]
+	return nil
 }

@@ -17,6 +17,10 @@ TOP_SIZE = 20
 MOM = ["MOM_HOST=rabbitmq", "MOM_PORT=5672"]
 # UDP port where every pipeline node answers the watchdogs' PINGs
 HEALTH_PORT = 9000
+# Where every pipeline node mounts its volume and keeps its state
+STATE_DIR = "/state"
+# Batches of a client that a node writes to its WAL before replacing them with a snapshot
+SNAPSHOT_INTERVAL = 100
 # UDP port of the leader election between watchdogs
 ELECTION_PORT = 9001
 WATCHDOGS = 3
@@ -50,8 +54,11 @@ def service(name, node, environment, extra=""):
 
 
 def replicas(node, amount, environment):
-    """environment(i) returns the variables of instance i."""
-    return [service(f"{node}_{i}", node, [*environment(i), f"HEALTH_PORT={HEALTH_PORT}"]) for i in range(amount)]
+    """environment(i) returns the variables of instance i. Every instance keeps its state in its own volume."""
+    return [service(f"{node}_{i}", node, [*environment(i), f"HEALTH_PORT={HEALTH_PORT}", f"STATE_DIR={STATE_DIR}",
+                                          f"INSTANCES={amount}", f"SNAPSHOT_INTERVAL={SNAPSHOT_INTERVAL}"],
+                    extra=f"\n    volumes:\n      - {node}_{i}_state:{STATE_DIR}")
+            for i in range(amount)]
 
 
 def container_names(services):
@@ -115,7 +122,9 @@ def generate(args):
     node = [*MOM, f"BATCH_SIZE={args.batch_size}"]
     server = [
         service("server", "server",
-                ["SERVER_HOST=0.0.0.0", "SERVER_PORT=5678", *node, "SERVER_ID=1"],
+                ["SERVER_HOST=0.0.0.0", "SERVER_PORT=5678", *node, "SERVER_ID=1",
+                 f"METADATA_FILTER_COUNT={args.metadata_filter}",
+                 f"ABSTRACT_PREPROCESSING_COUNT={args.abstract_preprocessing}"],
                 extra='\n    ports:\n      - "5678:5678"'
                       '\n    healthcheck:'
                       '\n      test: ["CMD-SHELL", "netstat -ltn | grep -q :5678"]'
@@ -131,7 +140,8 @@ def generate(args):
                              f"DOWNLOAD_RATE_MBPS={DOWNLOAD_RATE_MBPS}"]),
         *replicas("abstract_preprocessing", args.abstract_preprocessing,
                   lambda i: [*node, f"INSTANCE_ID={i}", f"FREQUENCY_COLLECTOR_AMOUNT={args.frequency_collector}",
-                             f"AVERAGE_CALCULATOR_AMOUNT={args.average_calculator}"]),
+                             f"AVERAGE_CALCULATOR_AMOUNT={args.average_calculator}",
+                             f"WORD_COUNTER_AMOUNT={args.word_counter}"]),
         *replicas("frequency_collector", args.frequency_collector,
                   lambda i: [*node, f"TOP_SIZE={TOP_SIZE}", f"ID={i}", f"TOP_AGGREGATOR_AMOUNT={args.top_aggregator}"]),
         *replicas("top_aggregator", args.top_aggregator,
@@ -143,7 +153,8 @@ def generate(args):
     watchdog_services = watchdogs(container_names(pipeline))
     chaos_targets = container_names(pipeline) + container_names(watchdog_services)
     services = [*server, *pipeline, *watchdog_services, chaos_monkey(chaos_targets), RABBITMQ]
-    return "services:\n" + "\n".join(services)
+    volumes = [f"  {name}_state:" for name in container_names(pipeline)]
+    return "services:\n" + "\n".join(services) + "\nvolumes:\n" + "\n".join(volumes) + "\n"
 
 
 RABBITMQ = """  rabbitmq:

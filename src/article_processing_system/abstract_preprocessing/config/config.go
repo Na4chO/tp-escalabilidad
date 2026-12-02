@@ -16,6 +16,7 @@ type Config struct {
 	Instance                 int
 	FrequencyCollectorAmount int
 	AverageCalculatorAmount  int
+	WordCounterAmount        int
 	BatchSize                int
 	WordsSyncStateDir        string
 	From2021SyncStateDir     string
@@ -52,6 +53,11 @@ func NewConfig() (*Config, error) {
 		return nil, err
 	}
 
+	wordCounterAmount, err := loadAmount("WORD_COUNTER_AMOUNT")
+	if err != nil {
+		return nil, err
+	}
+
 	batchSize, err := common.LoadBatchSize()
 	if err != nil {
 		return nil, err
@@ -79,6 +85,7 @@ func NewConfig() (*Config, error) {
 		Instance:                 instance,
 		FrequencyCollectorAmount: frequencyCollectorAmount,
 		AverageCalculatorAmount:  averageCalculatorAmount,
+		WordCounterAmount:        wordCounterAmount,
 		BatchSize:                batchSize,
 		WordsSyncStateDir:        filepath.Join(stateDir, "words_sync"),
 		From2021SyncStateDir:     filepath.Join(stateDir, "from_2021_sync"),

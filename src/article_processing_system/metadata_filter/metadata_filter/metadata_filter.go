@@ -10,7 +10,6 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -37,8 +36,6 @@ type MetadataFilter struct {
 	running           atomic.Bool
 	resultsSync       *synchronizer.Synchronizer
 	imageSync         *synchronizer.Synchronizer
-	mu                sync.Mutex
-	finished          map[clientid.ID]map[syncTarget]bool
 	imgFetcherCount   int
 	sender            string
 	clients           *persistence.ClientStates[counts]
@@ -47,7 +44,7 @@ type MetadataFilter struct {
 func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
-	clients, err := persistence.NewClientStates[counts](cfg.ClientsStateDir, cfg.SnapshotInterval)
+	clients, err := persistence.NewClientStates[counts](cfg.ClientsStateDir, cfg.SnapshotInterval, []string{syncResults.String(), syncImages.String()})
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +78,6 @@ func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 		imageCandidatesEx: imageCandidatesEx,
 		imageCandidates:   common.NewBatcher(cfg.BatchSize, common.ExchangeSender[inner.ImageCandidateMetadata](imageCandidatesEx)),
 		resultQueue:       resultQueue,
-		finished:          make(map[clientid.ID]map[syncTarget]bool),
 		sender:            "metadata_filter_" + cfg.InstanceID,
 		imgFetcherCount:   cfg.ImageFetcherCount,
 		clients:           clients,
@@ -119,6 +115,7 @@ func (mf *MetadataFilter) createSynchronizer(cfg *config.Config, exchangeName st
 		exchangeName,
 		stateDir,
 		connSettings,
+		mf.clients.Output(target.String()),
 		func(clientID clientid.ID) { mf.onSynced(clientID, target) },
 		func(clientID clientid.ID, total uint32) error { return mf.onFinished(clientID, target, total) },
 	)

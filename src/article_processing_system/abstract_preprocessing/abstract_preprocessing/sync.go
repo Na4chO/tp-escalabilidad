@@ -55,11 +55,10 @@ func (p *AbstractPreprocessing) markProcessed(clientID clientid.ID, count uint32
 	)
 }
 
+// onSynced runs before the ack of the sync message that completed the count of the client: if the node crashes in
+// the middle, that message is delivered again and the closing is repeated. Finished marks the output as finished for
+// the client, and the state of the client is removed once the three outputs are.
 func (p *AbstractPreprocessing) onSynced(clientID clientid.ID, target syncTarget) {
-	if !p.markFinished(clientID, target) {
-		return
-	}
-
 	syncer := p.synchronizerFor(target)
 	if syncer == nil {
 		return
@@ -69,8 +68,6 @@ func (p *AbstractPreprocessing) onSynced(clientID clientid.ID, target syncTarget
 		slog.Error("While finishing client output, stopping", "client", clientID, "output", target, "err", err)
 		os.Exit(1)
 	}
-
-	p.clearFinishedIfDone(clientID)
 }
 
 func (p *AbstractPreprocessing) onFinished(clientID clientid.ID, target syncTarget, total uint32) error {
@@ -87,11 +84,7 @@ func (p *AbstractPreprocessing) sendEOF(clientID clientid.ID, target syncTarget,
 	case syncWords:
 		return p.sendAbstractWordsEOF(clientID, total)
 	case syncFrom2021:
-		return p.from2021.Send(external.Packet[inner.AbstractWordCount]{
-			ClientID: clientID,
-			IsEof:    true,
-			Total:    total,
-		})
+		return p.sendFrom2021EOF(clientID, total)
 	case syncUntil2020:
 		return p.sendUntil2020EOF(clientID, total)
 	default:
@@ -104,7 +97,7 @@ func (p *AbstractPreprocessing) flush(clientID clientid.ID, target syncTarget) e
 	case syncWords:
 		return p.words.Flush(clientID)
 	case syncFrom2021:
-		return p.from2021.Flush(clientID)
+		return p.from2021Counts.Flush(clientID)
 	case syncUntil2020:
 		return p.until2020Counts.Flush(clientID)
 	default:
@@ -137,36 +130,5 @@ func (p *AbstractPreprocessing) synchronizerFor(target syncTarget) *synchronizer
 		return p.until2020Sync
 	default:
 		return nil
-	}
-}
-
-func (p *AbstractPreprocessing) markFinished(clientID clientid.ID, target syncTarget) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	targets := p.finished[clientID]
-	if targets == nil {
-		targets = make(map[syncTarget]bool)
-		p.finished[clientID] = targets
-	}
-	if targets[target] {
-		return false
-	}
-
-	targets[target] = true
-	return true
-}
-
-func (p *AbstractPreprocessing) clearFinishedIfDone(clientID clientid.ID) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	targets := p.finished[clientID]
-	if !targets[syncWords] || !targets[syncFrom2021] || !targets[syncUntil2020] {
-		return
-	}
-	delete(p.finished, clientID)
-	if err := p.clients.Remove(clientID); err != nil {
-		slog.Error("While removing client state", "client", clientID, "err", err)
 	}
 }
