@@ -5,11 +5,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Na4chO/tp-escalabilidad/common"
 	clientid "github.com/Na4chO/tp-escalabilidad/common/client_id"
+	"github.com/Na4chO/tp-escalabilidad/common/inner"
 )
 
 type ClientState struct {
 	Conn         net.Conn
+	Results      *common.PacketQueue[inner.QueryResult]
 	LastActivity time.Time
 	SentEOF      bool
 }
@@ -24,22 +27,26 @@ func NewClientRegistry() *ClientRegistry {
 	return &ClientRegistry{clients: make(map[clientid.ID]ClientState)}
 }
 
-func (registry *ClientRegistry) Add(serverID string, client ClientState) clientid.ID {
+func (registry *ClientRegistry) NewID(serverID string) clientid.ID {
 	registry.mutex.Lock()
 	defer registry.mutex.Unlock()
 	registry.nextID++
-	id := clientid.ID{Server: serverID, Seq: registry.nextID}
-	client.LastActivity = time.Now()
-	registry.clients[id] = client
-	return id
+	return clientid.ID{Server: serverID, Seq: registry.nextID}
 }
 
-func (registry *ClientRegistry) Remove(id clientid.ID) bool {
+func (registry *ClientRegistry) Add(id clientid.ID, client ClientState) {
 	registry.mutex.Lock()
 	defer registry.mutex.Unlock()
-	_, ok := registry.clients[id]
+	client.LastActivity = time.Now()
+	registry.clients[id] = client
+}
+
+func (registry *ClientRegistry) Remove(id clientid.ID) (ClientState, bool) {
+	registry.mutex.Lock()
+	defer registry.mutex.Unlock()
+	client, ok := registry.clients[id]
 	delete(registry.clients, id)
-	return ok
+	return client, ok
 }
 
 func (registry *ClientRegistry) Get(id clientid.ID) (ClientState, bool) {

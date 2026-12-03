@@ -48,7 +48,7 @@ func NewTopAggregator(cfg *config.Config) (*TopAggregator, error) {
 		return nil, err
 	}
 
-	resultQueue, err := common.NewPacketQueue[inner.QueryResult](common.QueueQueryResult, connSettings, common.ResultsBatchSize)
+	resultQueue, err := common.NewClientRoutedQueue[inner.QueryResult](common.ExchangeQueryResults, connSettings, common.ResultsBatchSize)
 	if err != nil {
 		partialTopExchange.Close()
 		return nil, err

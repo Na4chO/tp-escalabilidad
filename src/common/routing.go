@@ -39,6 +39,11 @@ func OwnsClient(partition int, partitions int) func(clientid.ID) bool {
 	return func(clientID clientid.ID) bool { return ClientPartition(clientID, partitions) == partition }
 }
 
+// ClientKey routes the packets of a client to its own queue
+func ClientKey(clientID clientid.ID) string {
+	return clientID.String()
+}
+
 func ClientPartition(clientID clientid.ID, partitions int) int {
 	if partitions < 1 {
 		return 0

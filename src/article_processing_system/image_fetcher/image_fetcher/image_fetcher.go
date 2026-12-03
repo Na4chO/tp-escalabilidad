@@ -57,7 +57,7 @@ func NewImageFetcher(cfg *config.Config) (*ImageFetcher, error) {
 		return nil, err
 	}
 
-	resultQueue, err := common.NewPacketQueue[inner.QueryResult](common.QueueQueryResult, connSettings, common.ResultsBatchSize)
+	resultQueue, err := common.NewClientRoutedQueue[inner.QueryResult](common.ExchangeQueryResults, connSettings, common.ResultsBatchSize)
 	if err != nil {
 		candidates.Close()
 		return nil, err

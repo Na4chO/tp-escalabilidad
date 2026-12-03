@@ -13,6 +13,7 @@ import (
 const (
 	DefaultClientTimeout        = 10 * time.Minute
 	DefaultTimeoutCheckInterval = 30 * time.Second
+	DefaultClientWriteTimeout   = 30 * time.Second
 )
 
 type Config struct {
@@ -26,6 +27,7 @@ type Config struct {
 	AbstractPreprocessingCount int
 	ClientTimeout              time.Duration
 	TimeoutCheckInterval       time.Duration
+	ClientWriteTimeout         time.Duration
 }
 
 func NewConfig() (*Config, error) {
@@ -78,6 +80,11 @@ func NewConfig() (*Config, error) {
 		return nil, err
 	}
 
+	clientWriteTimeout, err := loadDuration("CLIENT_WRITE_TIMEOUT", DefaultClientWriteTimeout)
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
 		ServerID:                   serverID,
 		ServerHost:                 serverHost,
@@ -89,6 +96,7 @@ func NewConfig() (*Config, error) {
 		AbstractPreprocessingCount: abstractPreprocessingCount,
 		ClientTimeout:              clientTimeout,
 		TimeoutCheckInterval:       timeoutCheckInterval,
+		ClientWriteTimeout:         clientWriteTimeout,
 	}, nil
 }
 

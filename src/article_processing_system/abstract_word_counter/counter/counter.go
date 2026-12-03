@@ -60,7 +60,7 @@ func NewCounter(cfg *config.Config) (*Counter, error) {
 		return nil, fmt.Errorf("creating averages exchange: %w", err)
 	}
 
-	results, err := common.NewPacketQueue[inner.QueryResult](common.QueueQueryResult, connSettings, cfg.BatchSize)
+	results, err := common.NewClientRoutedQueue[inner.QueryResult](common.ExchangeQueryResults, connSettings, cfg.BatchSize)
 	if err != nil {
 		input.Close()
 		syncer.Close()

@@ -6,7 +6,7 @@ const (
 	ExchangeAbstractsFrom2021  = "abstractsFrom2021"
 	ExchangeMetadata           = "metadata"
 	ExchangePartialTops        = "partialTops"
-	QueueQueryResult           = "queryResult"
+	ExchangeQueryResults       = "queryResults"
 	ExchangeAbstractsUntil2020 = "abstractsUntil2020"
 	ExchangeImageCandidates    = "imageCandidatesExchange"
 	ExchangeAverages           = "averages"

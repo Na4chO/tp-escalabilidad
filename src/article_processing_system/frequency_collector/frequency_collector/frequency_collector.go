@@ -58,7 +58,7 @@ func NewFrequencyCollector(cfg *config.Config) (*FrequencyCollector, error) {
 		return nil, err
 	}
 
-	resultQueue, err := common.NewPacketQueue[inner.QueryResult](common.QueueQueryResult, connSettings, common.ResultsBatchSize)
+	resultQueue, err := common.NewClientRoutedQueue[inner.QueryResult](common.ExchangeQueryResults, connSettings, common.ResultsBatchSize)
 	if err != nil {
 		partialTopsExchange.Close()
 		wordsExchange.Close()
