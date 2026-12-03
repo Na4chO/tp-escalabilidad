@@ -10,6 +10,7 @@ import (
 type Config struct {
 	TopSize          int
 	ID               int
+	Instances        int
 	MomHost          string
 	MomPort          int
 	ClientsStateDir  string
@@ -28,6 +29,11 @@ func NewConfig() (*Config, error) {
 	id, err := strconv.Atoi(os.Getenv("ID"))
 	if err != nil || id < 0 {
 		return nil, errors.New("ID environment variable is required and must be a non-negative number")
+	}
+
+	instances, err := strconv.Atoi(os.Getenv("INSTANCES"))
+	if err != nil || instances <= id {
+		return nil, errors.New("INSTANCES environment variable is required and must be a number greater than ID")
 	}
 
 	momPort, err := strconv.Atoi(os.Getenv("MOM_PORT"))
@@ -53,6 +59,7 @@ func NewConfig() (*Config, error) {
 	return &Config{
 		TopSize:          topSize,
 		ID:               id,
+		Instances:        instances,
 		MomHost:          momHost,
 		MomPort:          momPort,
 		ClientsStateDir:  filepath.Join(stateDir, "clients"),

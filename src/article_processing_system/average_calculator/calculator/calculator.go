@@ -25,7 +25,8 @@ type Calculator struct {
 }
 
 func NewCalculator(cfg *config.Config) (*Calculator, error) {
-	clients, err := persistence.NewClientStates[stats](cfg.ClientsStateDir, cfg.SnapshotInterval, []string{averageOutput})
+	clients, err := persistence.NewClientStates[stats](cfg.ClientsStateDir, cfg.SnapshotInterval, []string{averageOutput},
+		common.OwnsClient(cfg.ID, cfg.Instances))
 	if err != nil {
 		return nil, err
 	}
@@ -88,10 +89,6 @@ func (c *Calculator) handlePacket(packet external.Packet[inner.AbstractWordCount
 }
 
 func (c *Calculator) handleTerminate(clientID clientid.ID) error {
-	if c.clients.Terminated(clientID) {
-		slog.Debug("Discarding TERMINATE of a terminated client", "client", clientID)
-		return nil
-	}
 	if err := c.clients.Terminate(clientID); err != nil {
 		return err
 	}

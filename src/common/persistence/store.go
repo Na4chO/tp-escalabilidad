@@ -155,6 +155,17 @@ func writeFile(path string, data []byte) error {
 	return file.Close()
 }
 
+func appendFile(path string, data []byte) error {
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		return errors.Join(err, file.Close())
+	}
+	return errors.Join(file.Sync(), file.Close())
+}
+
 func decode(data []byte) ([][]byte, int) {
 	var records [][]byte
 	valid := 0

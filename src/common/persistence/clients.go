@@ -20,8 +20,6 @@ type position struct {
 	index uint32
 }
 
-const terminatedMark = "terminate"
-
 func (p position) notAfter(other position) bool {
 	return p.seq < other.seq || p.seq == other.seq && p.index <= other.index
 }
@@ -48,9 +46,7 @@ type ClientStates[S State[S]] struct {
 	finished         *finishedOutputs
 }
 
-// NewClientStates loads the list of finished clients right away, so it is ready for the synchronizers of the node
-// before they recover. outputs are the names of the outputs of the node: a client is finished once all of them are.
-func NewClientStates[S State[S]](dir string, snapshotInterval int, outputs []string) (*ClientStates[S], error) {
+func NewClientStates[S State[S]](dir string, snapshotInterval int, outputs []string, owned func(clientid.ID) bool) (*ClientStates[S], error) {
 	store, err := NewStore(dir)
 	if err != nil {
 		return nil, err
@@ -59,7 +55,7 @@ func NewClientStates[S State[S]](dir string, snapshotInterval int, outputs []str
 		store:            store,
 		snapshotInterval: snapshotInterval,
 		clients:          map[clientid.ID]*clientState[S]{},
-		finished:         newFinishedOutputs(dir, outputs),
+		finished:         newFinishedOutputs(dir, outputs, owned),
 	}
 	if err := c.finished.load(); err != nil {
 		return nil, fmt.Errorf("loading finished clients: %w", err)
@@ -67,7 +63,6 @@ func NewClientStates[S State[S]](dir string, snapshotInterval int, outputs []str
 	return c, nil
 }
 
-// Output returns the part of the list of finished clients of one output of the node
 func (c *ClientStates[S]) Output(name string) Output[S] {
 	return Output[S]{clients: c, name: name}
 }
@@ -82,7 +77,6 @@ func (c *ClientStates[S]) Recover(restore func(clientID clientid.ID, state S)) e
 		if err != nil {
 			return err
 		}
-		// The node crashed between marking the last output of the client and removing its state
 		if c.finished.all(clientID) {
 			if err := c.store.Remove(name); err != nil {
 				return fmt.Errorf("removing finished client %s: %w", name, err)
@@ -208,16 +202,12 @@ func (c *ClientStates[S]) Records(clientID clientid.ID, handle func(batch []byte
 	return nil
 }
 
-// Finished tells whether every output of the node finished the client: its state is gone and its messages are
-// discarded
 func (c *ClientStates[S]) Finished(clientID clientid.ID) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.finished.all(clientID)
 }
 
-// MarkDone persists that the output finished the client. Once all the outputs did, the state of the client is
-// removed. Marking it again only removes what a crash left.
 func (c *ClientStates[S]) MarkDone(clientID clientid.ID, output string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -234,25 +224,14 @@ func (c *ClientStates[S]) MarkDone(clientID clientid.ID, output string) error {
 func (c *ClientStates[S]) Terminate(clientID clientid.ID) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, output := range c.finished.outputs {
-		if err := c.finished.mark(clientID, output); err != nil {
-			return fmt.Errorf("marking output %s as finished: %w", output, err)
-		}
+	if c.finished.all(clientID) {
+		return nil
+	}
+	if err := c.finished.mark(clientID, c.finished.outputs...); err != nil {
+		return fmt.Errorf("marking client as finished: %w", err)
 	}
 	delete(c.clients, clientID)
-	if err := c.store.Remove(clientID.String()); err != nil {
-		return err
-	}
-	if err := c.finished.mark(clientID, terminatedMark); err != nil {
-		return fmt.Errorf("marking client as terminated: %w", err)
-	}
-	return nil
-}
-
-func (c *ClientStates[S]) Terminated(clientID clientid.ID) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.finished.has(clientID, terminatedMark)
+	return c.store.Remove(clientID.String())
 }
 
 func encodeRecord(sender string, seen position, batch []byte) []byte {

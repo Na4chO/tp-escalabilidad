@@ -36,7 +36,8 @@ type TopAggregator struct {
 func NewTopAggregator(cfg *config.Config) (*TopAggregator, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
-	clients, err := persistence.NewClientStates[topState](cfg.ClientsStateDir, cfg.SnapshotInterval, []string{resultsOutput})
+	clients, err := persistence.NewClientStates[topState](cfg.ClientsStateDir, cfg.SnapshotInterval, []string{resultsOutput},
+		common.OwnsClient(cfg.ID, cfg.Instances))
 	if err != nil {
 		return nil, err
 	}
@@ -135,10 +136,6 @@ func (ta *TopAggregator) handlePartialTopPacket(packet external.Packet[inner.Par
 }
 
 func (ta *TopAggregator) handleTerminate(clientID clientid.ID) error {
-	if ta.clients.Terminated(clientID) {
-		slog.Debug("Discarding TERMINATE of a terminated client", "client", clientID)
-		return nil
-	}
 	ta.resultQueue.Discard(clientID)
 	if err := ta.clients.Terminate(clientID); err != nil {
 		return err

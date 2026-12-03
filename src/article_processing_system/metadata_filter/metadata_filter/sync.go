@@ -45,7 +45,7 @@ func (mf *MetadataFilter) markProcessed(clientID clientid.ID, count uint32) erro
 // the middle, that message is delivered again and the closing is repeated. Finished marks the output as finished for
 // the client, and the state of the client is removed once both outputs are.
 func (mf *MetadataFilter) onSynced(clientID clientid.ID, target syncTarget) {
-	if mf.clients.Terminated(clientID) {
+	if mf.clients.Finished(clientID) {
 		return
 	}
 	var err error

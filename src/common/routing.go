@@ -34,6 +34,11 @@ func DeclarePartitionQueues(exchange middleware.Router, prefix string, partition
 	return nil
 }
 
+// OwnsClient tells whether the clients routed with ClientPartition come to the given partition
+func OwnsClient(partition int, partitions int) func(clientid.ID) bool {
+	return func(clientID clientid.ID) bool { return ClientPartition(clientID, partitions) == partition }
+}
+
 func ClientPartition(clientID clientid.ID, partitions int) int {
 	if partitions < 1 {
 		return 0

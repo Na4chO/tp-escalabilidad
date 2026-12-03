@@ -42,7 +42,7 @@ func NewAbstractPreprocessing(cfg *config.Config) (*AbstractPreprocessing, error
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
 	clients, err := persistence.NewClientStates[counts](cfg.ClientsStateDir, cfg.SnapshotInterval,
-		[]string{syncWords.String(), syncFrom2021.String(), syncUntil2020.String()})
+		[]string{syncWords.String(), syncFrom2021.String(), syncUntil2020.String()}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -344,10 +344,6 @@ func (p *AbstractPreprocessing) handleEOF(packet external.Packet[inner.Abstract]
 }
 
 func (p *AbstractPreprocessing) handleTerminate(clientID clientid.ID) error {
-	if p.clients.Terminated(clientID) {
-		slog.Debug("Discarding TERMINATE of a terminated client", "client", clientID)
-		return nil
-	}
 	p.words.Discard(clientID)
 	p.until2020Counts.Discard(clientID)
 	p.from2021Counts.Discard(clientID)

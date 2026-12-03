@@ -44,7 +44,7 @@ type MetadataFilter struct {
 func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
-	clients, err := persistence.NewClientStates[counts](cfg.ClientsStateDir, cfg.SnapshotInterval, []string{syncResults.String(), syncImages.String()})
+	clients, err := persistence.NewClientStates[counts](cfg.ClientsStateDir, cfg.SnapshotInterval, []string{syncResults.String(), syncImages.String()}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -273,10 +273,6 @@ func (mf *MetadataFilter) handleEOFPacket(packet external.Packet[inner.Metadata]
 }
 
 func (mf *MetadataFilter) handleTerminate(clientID clientid.ID) error {
-	if mf.clients.Terminated(clientID) {
-		slog.Debug("Discarding TERMINATE of a terminated client", "client", clientID)
-		return nil
-	}
 	mf.resultQueue.Discard(clientID)
 	mf.imageCandidates.Discard(clientID)
 	if err := common.BroadcastTerminate(mf.imageCandidatesEx, common.ExchangeImageCandidates, mf.imgFetcherCount, clientID); err != nil {

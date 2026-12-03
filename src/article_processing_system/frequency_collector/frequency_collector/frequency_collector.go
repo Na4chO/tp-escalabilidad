@@ -36,7 +36,7 @@ func NewFrequencyCollector(cfg *config.Config) (*FrequencyCollector, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
 	clients, err := persistence.NewClientStates[freqState](cfg.ClientsStateDir, cfg.SnapshotInterval,
-		[]string{syncPartialTops.String(), syncResults.String()})
+		[]string{syncPartialTops.String(), syncResults.String()}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -230,10 +230,6 @@ func (fc *FrequencyCollector) handleAbstractWords(packet external.Packet[inner.A
 }
 
 func (fc *FrequencyCollector) handleTerminate(clientID clientid.ID) error {
-	if fc.clients.Terminated(clientID) {
-		slog.Debug("Discarding TERMINATE of a terminated client", "client", clientID)
-		return nil
-	}
 	fc.resultQueue.Discard(clientID)
 	if err := common.BroadcastTerminate(fc.partialTopsExchange, common.ExchangePartialTops, fc.topAggregatorAmount, clientID); err != nil {
 		return fmt.Errorf("passing TERMINATE on to partial tops: %w", err)

@@ -31,8 +31,7 @@ type Counter struct {
 
 func NewCounter(cfg *config.Config) (*Counter, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
-	// Without snapshots: the closing goes through every word count of the client in the WAL
-	clients, err := persistence.NewClientStates[state](cfg.ClientsStateDir, 0, []string{resultsOutput})
+	clients, err := persistence.NewClientStates[state](cfg.ClientsStateDir, 0, []string{resultsOutput}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -133,10 +132,6 @@ func (c *Counter) handleInput(packet external.Packet[inner.AbstractWordCount], a
 }
 
 func (c *Counter) handleTerminate(clientID clientid.ID) error {
-	if c.clients.Terminated(clientID) {
-		slog.Debug("Discarding TERMINATE of a terminated client", "client", clientID)
-		return nil
-	}
 	c.results.Discard(clientID)
 	if err := c.clients.Terminate(clientID); err != nil {
 		return err
@@ -164,9 +159,9 @@ func (c *Counter) handleWordCounts(packet external.Packet[inner.AbstractWordCoun
 // closing the client after storing it
 func (c *Counter) handleAverage(packet external.Packet[inner.Average], ack func(), _ func()) {
 	clientID := packet.ClientID
-	if c.clients.Terminated(clientID) {
-		// The average calculator can send it after the TERMINATE got here
-		slog.Debug("Discarding average of a terminated client", "client", clientID)
+	if c.clients.Finished(clientID) {
+		// The average calculator can send it after a TERMINATE got here
+		slog.Debug("Discarding average of a finished client", "client", clientID)
 		ack()
 		return
 	}
@@ -193,7 +188,7 @@ func (c *Counter) closeIfReady(clientID clientid.ID) {
 	c.closing.Lock()
 	defer c.closing.Unlock()
 
-	if c.clients.Terminated(clientID) {
+	if c.clients.Finished(clientID) {
 		return
 	}
 	if !c.clients.State(clientID).hasAverage || !c.synchronizer.Consumed(clientID) {

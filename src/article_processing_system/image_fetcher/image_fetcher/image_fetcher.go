@@ -47,7 +47,7 @@ type ImageFetcher struct {
 func NewImageFetcher(cfg *config.Config) (*ImageFetcher, error) {
 	connSettings := middleware.ConnSettings{Hostname: cfg.MomHost, Port: cfg.MomPort}
 
-	clients, err := persistence.NewClientStates[counts](cfg.ClientsStateDir, cfg.SnapshotInterval, []string{resultsOutput})
+	clients, err := persistence.NewClientStates[counts](cfg.ClientsStateDir, cfg.SnapshotInterval, []string{resultsOutput}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -158,10 +158,6 @@ func (f *ImageFetcher) handleCandidatesPacket(packet external.Packet[inner.Image
 }
 
 func (f *ImageFetcher) handleTerminate(clientID clientid.ID) error {
-	if f.clients.Terminated(clientID) {
-		slog.Debug("Discarding TERMINATE of a terminated client", "client", clientID)
-		return nil
-	}
 	f.resultQueue.Discard(clientID)
 	if err := f.clients.Terminate(clientID); err != nil {
 		return err
@@ -240,7 +236,7 @@ func (f *ImageFetcher) sendResult(clientID clientid.ID, position uint32, metadat
 // the middle, that message is delivered again and the closing is repeated. Finished marks the only output of the node
 // as finished for the client, which removes its state.
 func (f *ImageFetcher) onSynced(clientID clientid.ID) {
-	if f.clients.Terminated(clientID) {
+	if f.clients.Finished(clientID) {
 		return
 	}
 	if err := errors.Join(f.resultQueue.Flush(clientID), f.synchronizer.Finished(clientID)); err != nil {
