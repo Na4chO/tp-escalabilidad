@@ -43,10 +43,8 @@ func ClientPartition(clientID clientid.ID, partitions int) int {
 	if partitions < 1 {
 		return 0
 	}
-
 	h := fnv.New64a()
 	writeClientID(h, clientID)
-	_, _ = h.Write([]byte{0})
 	return int(h.Sum64() % uint64(partitions))
 }
 
