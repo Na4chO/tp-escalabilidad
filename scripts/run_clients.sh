@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Launches N clients in parallel against a running system. Every client processes data/ and writes to
-# its own output/client_run_<i>.
-# Usage: scripts/run_clients.sh <clients>
-#   WAIT=1  wait for every client and return non-zero if any failed
-#   KEEP=1  keep the client containers after they finish
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

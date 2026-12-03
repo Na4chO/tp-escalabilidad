@@ -43,7 +43,6 @@ func compareQuery(expectedDir, actualDir string, query int) (bool, error) {
 
 	ok := true
 	if query == 2 {
-		// Image bytes come from Wikimedia, so only check that there is one
 		var withoutImage [][]string
 		for i, row := range actual {
 			if len(row) < 3 || !hasImage(row[2]) {

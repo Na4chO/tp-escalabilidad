@@ -31,8 +31,6 @@ var (
 	numberRegex = regexp.MustCompile(`^[+-]?(([0-9]+\.?[0-9]*)|(\.[0-9]+))$`)
 )
 
-// NLTK stopword lists, the ones the system has to match
-//
 //go:embed stopwords/english stopwords/french
 var stopwordFiles embed.FS
 
@@ -173,7 +171,6 @@ func (r *results) add(a article, stopwords map[string]bool) {
 	}
 }
 
-// words returns the unique lowercase words of an abstract, without stopwords nor numbers
 func words(abstract string, stopwords map[string]bool) []string {
 	seen := map[string]bool{}
 	var unique []string

@@ -136,8 +136,6 @@ func (s *Synchronizer) Sent(clientID clientid.ID, count uint32) {
 	s.client(clientID).sent += count
 }
 
-// SetSent is for nodes that compute everything they send for the client at once, when closing it: computing it
-// again after a crash sets the same count instead of adding it twice
 func (s *Synchronizer) SetSent(clientID clientid.ID, count uint32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -148,8 +146,6 @@ func (s *Synchronizer) SetSent(clientID clientid.ID, count uint32) {
 	s.client(clientID).sent = count
 }
 
-// Consumed tells whether all the data of the client was processed among the peers. It comes from the recorded counts,
-// so it is still known after a crash.
 func (s *Synchronizer) Consumed(clientID clientid.ID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -199,7 +195,6 @@ func (s *Synchronizer) handleSync(packet external.Packet[inner.PeerCount], ack f
 	}
 	s.mu.Unlock()
 	if err != nil {
-		// Ante cualquier error en el manejo en un paquete, se detiene el proceso y se espera a ser reanimado por el Watchdog. Revisar como solucionar esto con NACK
 		slog.Error("While persisting sync message, stopping", "client", clientID, "err", err)
 		os.Exit(1)
 	}

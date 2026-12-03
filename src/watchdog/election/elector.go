@@ -9,15 +9,14 @@ import (
 	"time"
 )
 
-// NoLeader is the leader while none is known (discovery or election in progress).
 const NoLeader = -1
 
 type Settings struct {
-	RetryInterval      time.Duration // time between retransmissions (UDP may lose any message)
-	DiscoveryAttempts  int           // WHO_IS_LEADER sent at startup before calling an election
-	AnswerTimeout      time.Duration // without an ANSWER from a higher ID in this time, I win
-	CoordinatorTimeout time.Duration // after an ANSWER, max wait for the COORDINATOR before retrying
-	AnnounceRepeats    int           // times the winner sends COORDINATOR
+	RetryInterval      time.Duration
+	DiscoveryAttempts  int
+	AnswerTimeout      time.Duration
+	CoordinatorTimeout time.Duration
+	AnnounceRepeats    int
 }
 
 var DefaultSettings = Settings{
@@ -31,10 +30,10 @@ var DefaultSettings = Settings{
 type state uint8
 
 const (
-	discovering        state = iota // asking WHO_IS_LEADER
-	electing                        // sent ELECTION to the higher IDs, waiting ANSWER
-	waitingCoordinator              // a higher ID answered, waiting its COORDINATOR
-	stable                          // leader known
+	discovering state = iota
+	electing
+	waitingCoordinator
+	stable
 )
 
 type Elector struct {
@@ -50,13 +49,12 @@ type Elector struct {
 	quit       chan struct{}
 	wg         sync.WaitGroup
 
-	// Only touched by loop
 	state       state
 	round       uint32
 	leader      int
-	attempts    int       // WHO_IS_LEADER sent
-	deadline    time.Time // end of electing / waitingCoordinator
-	announceTTL int       // COORDINATOR still to resend
+	attempts    int
+	deadline    time.Time
+	announceTTL int
 }
 
 func NewElector(id uint8, port int, peers map[uint8]string, settings Settings) *Elector {
@@ -96,7 +94,7 @@ func (e *Elector) Stop() {
 	close(e.quit)
 	_ = e.conn.Close()
 	e.wg.Wait()
-	close(e.leaders) // loop already returned: nobody else sends on it
+	close(e.leaders)
 }
 
 func (e *Elector) Leaders() <-chan uint8 {
@@ -202,7 +200,6 @@ func (e *Elector) handle(msg Message) {
 		e.send(msg.From, Answer)
 		switch {
 		case e.isLeader():
-			// I'm alive: I reassert myself with a round ≥ theirs so they accept me
 			e.announce()
 		case e.state == discovering || e.state == stable:
 			e.startElection()
@@ -217,7 +214,7 @@ func (e *Elector) handle(msg Message) {
 
 func (e *Elector) handleCoordinator(msg Message) {
 	if msg.Round < e.round {
-		return // from an older election
+		return
 	}
 	if msg.Round == e.round && e.isLeader() && msg.From < e.id {
 		e.announce()

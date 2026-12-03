@@ -13,7 +13,6 @@ const (
 	Pong
 )
 
-// | type (1B) | seq (4B) | payload (0...MaxPayloadSize) |
 const (
 	MsgSize        = 5
 	MaxMsgSize     = 1400

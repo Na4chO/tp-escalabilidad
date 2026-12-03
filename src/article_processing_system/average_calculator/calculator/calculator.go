@@ -110,8 +110,6 @@ func (c *Calculator) handleWordCounts(packet external.Packet[inner.AbstractWordC
 	return c.clients.Commit(clientID, packet.Sender, packet.Seq, packet.Index, batch.Encode())
 }
 
-// handleEof sends the average and marks the client as finished before the ack of the EOF: if the node crashes in
-// between, the EOF is delivered again and the average is sent with the same number, so the counters discard it
 func (c *Calculator) handleEof(clientID clientid.ID, expected uint32) error {
 	if c.clients.Finished(clientID) {
 		slog.Info("Discarding EOF of a finished client", "client", clientID)

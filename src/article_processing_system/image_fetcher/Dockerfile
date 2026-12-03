@@ -10,7 +10,6 @@ COPY article_processing_system/image_fetcher ./article_processing_system/image_f
 RUN CGO_ENABLED=0 GOOS=linux go build -o bin/image_fetcher ./article_processing_system/image_fetcher
 
 FROM busybox:latest
-# CA certificates for the HTTPS requests to Wikimedia
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=builder /build/bin/image_fetcher /image_fetcher
 ENTRYPOINT ["./image_fetcher"]

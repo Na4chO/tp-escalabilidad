@@ -4,9 +4,9 @@ import "fmt"
 
 type counts struct {
 	processed uint32
-	words     uint32 // sent to the frequency collectors
-	until2020 uint32 // sent to the average calculators
-	from2021  uint32 // sent to the word counters
+	words     uint32
+	until2020 uint32
+	from2021  uint32
 }
 
 func (c counts) add(other counts) counts {

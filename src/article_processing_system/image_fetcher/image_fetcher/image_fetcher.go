@@ -150,7 +150,6 @@ func (f *ImageFetcher) handleCandidatesPacket(packet external.Packet[inner.Image
 		err = f.handleCandidates(packet)
 	}
 	if err != nil {
-		// Without the ack rabbit delivers the packet again once the watchdog revives the node
 		slog.Error("While handling packet, stopping", "client", packet.ClientID, "err", err)
 		os.Exit(1)
 	}
@@ -169,7 +168,6 @@ func (f *ImageFetcher) handleTerminate(clientID clientid.ID) error {
 	return nil
 }
 
-// handleCandidates publishes the results of the batch and persists its counts before it is acked
 func (f *ImageFetcher) handleCandidates(packet external.Packet[inner.ImageCandidateMetadata]) error {
 	clientID := packet.ClientID
 	if f.clients.Seen(clientID, packet.Sender, packet.Seq, packet.Index) {
@@ -177,8 +175,6 @@ func (f *ImageFetcher) handleCandidates(packet external.Packet[inner.ImageCandid
 		return nil
 	}
 
-	// The results are numbered by the batches of the client processed so far, so they come out the same if the batch
-	// is processed again after a crash
 	f.resultQueue.StartBatch(clientID, f.sender, f.clients.NextSeq(clientID))
 
 	batchCounts := counts{processed: uint32(len(packet.Items))}
@@ -232,9 +228,6 @@ func (f *ImageFetcher) sendResult(clientID clientid.ID, position uint32, metadat
 	return nil
 }
 
-// onSynced runs before the ack of the sync message that completed the count of the client: if the node crashes in
-// the middle, that message is delivered again and the closing is repeated. Finished marks the only output of the node
-// as finished for the client, which removes its state.
 func (f *ImageFetcher) onSynced(clientID clientid.ID) {
 	if f.clients.Finished(clientID) {
 		return

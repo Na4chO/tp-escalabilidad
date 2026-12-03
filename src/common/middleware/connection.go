@@ -9,15 +9,11 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
-// connection is what the queue and the exchange middlewares share: a connection with one channel in confirm mode,
-// and the consumption of the queue they were created with, if any
 type connection struct {
 	conn    *amqp.Connection
 	channel *amqp.Channel
 	queue   string
 
-	// mu makes starting and stopping the consumption atomic: a stop either finds the consumer registered and cancels
-	// it, or happens before the consumption starts
 	mu        sync.Mutex
 	consuming bool
 }
@@ -51,7 +47,6 @@ func (c *connection) wrap(err error) error {
 	return fmt.Errorf("%w: %w", ErrMessageMiddlewareMessage, err)
 }
 
-// declareQueue declares the queue. An exclusive one is deleted by rabbit when this connection closes.
 func (c *connection) declareQueue(name string, exclusive bool) error {
 	if _, err := c.channel.QueueDeclare(name, false, false, exclusive, false, nil); err != nil {
 		return c.wrap(err)
@@ -73,7 +68,6 @@ func (c *connection) StartConsuming(callbackFunc func(msg Message, ack func(), n
 	for d := range msgs {
 		msg := Message{Body: string(d.Body)}
 		ack := func() { logSettleErr("ack", d.Ack(false)) }
-		// a failed message goes back to the queue to be retried
 		nack := func() { logSettleErr("nack", d.Nack(false, true)) }
 
 		callbackFunc(msg, ack, nack)
@@ -117,7 +111,6 @@ func (c *connection) publish(exchange string, key string, msg Message) error {
 	if err != nil {
 		return c.wrap(err)
 	}
-	// The channel is in confirm mode: once rabbit confirms it has the message, it is not lost if the node crashes
 	if !confirmation.Wait() {
 		return fmt.Errorf("%w: rabbit did not confirm the message", ErrMessageMiddlewareMessage)
 	}
@@ -139,8 +132,6 @@ func ignoreClosed(err error) error {
 	return err
 }
 
-// logSettleErr logs an ack or nack that failed. Its message is not lost: rabbit delivers it again once the channel
-// closes, which is what a closed channel means, so that case is expected.
 func logSettleErr(operation string, err error) {
 	switch {
 	case err == nil:

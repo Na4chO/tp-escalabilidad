@@ -34,12 +34,10 @@ func DeclarePartitionQueues(exchange middleware.Router, prefix string, partition
 	return nil
 }
 
-// OwnsClient tells whether the clients routed with ClientPartition come to the given partition
 func OwnsClient(partition int, partitions int) func(clientid.ID) bool {
 	return func(clientID clientid.ID) bool { return ClientPartition(clientID, partitions) == partition }
 }
 
-// ClientKey routes the packets of a client to its own queue
 func ClientKey(clientID clientid.ID) string {
 	return clientID.String()
 }

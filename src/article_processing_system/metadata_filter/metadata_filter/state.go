@@ -18,7 +18,6 @@ func (counts) Decode(data []byte) (counts, error) {
 	return c, err
 }
 
-// Apply returns the counts with those of a processed batch added
 func (c counts) Apply(data []byte) (counts, error) {
 	batch, err := c.Decode(data)
 	if err != nil {

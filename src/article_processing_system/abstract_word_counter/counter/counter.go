@@ -26,7 +26,7 @@ type Counter struct {
 	results      *common.PacketQueue[inner.QueryResult]
 	sender       string
 	clients      *persistence.ClientStates[state]
-	closing      sync.Mutex // the closing can be triggered by the synchronizer and by the average at the same time
+	closing      sync.Mutex
 }
 
 func NewCounter(cfg *config.Config) (*Counter, error) {
@@ -155,12 +155,9 @@ func (c *Counter) handleWordCounts(packet external.Packet[inner.AbstractWordCoun
 	return c.synchronizer.Processed(clientID, uint32(len(packet.Items)))
 }
 
-// handleAverage tries the closing even if the average is repeated: it is delivered again when the node crashed while
-// closing the client after storing it
 func (c *Counter) handleAverage(packet external.Packet[inner.Average], ack func(), _ func()) {
 	clientID := packet.ClientID
 	if c.clients.Finished(clientID) {
-		// The average calculator can send it after a TERMINATE got here
 		slog.Debug("Discarding average of a finished client", "client", clientID)
 		ack()
 		return
@@ -175,15 +172,10 @@ func (c *Counter) handleAverage(packet external.Packet[inner.Average], ack func(
 	ack()
 }
 
-// onSynced runs before the ack of the sync message that completed the counts of the client
 func (c *Counter) onSynced(clientID clientid.ID) {
 	c.closeIfReady(clientID)
 }
 
-// closeIfReady filters the client once it has both its average and all its word counts among the peers. It is called
-// before the ack of whichever of the two arrives last, so a crash while closing delivers that message again and the
-// closing is repeated. Both conditions come from disk (the average from the WAL of the client, the counts from the
-// WAL of the synchronizer), so they are still known after a crash.
 func (c *Counter) closeIfReady(clientID clientid.ID) {
 	c.closing.Lock()
 	defer c.closing.Unlock()
@@ -200,9 +192,6 @@ func (c *Counter) closeIfReady(clientID clientid.ID) {
 	}
 }
 
-// filter can run more than once for a client after a crash: the results come out with the same numbers, so the
-// server discards them, and the sent count is set instead of added. Finished marks the output as finished, which
-// removes the state of the client.
 func (c *Counter) filter(clientID clientid.ID) error {
 	total := c.clients.State(clientID)
 	c.results.StartBatch(clientID, c.sender, c.clients.NextSeq(clientID))

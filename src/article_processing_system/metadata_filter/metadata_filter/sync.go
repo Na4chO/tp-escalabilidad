@@ -41,9 +41,6 @@ func (mf *MetadataFilter) markProcessed(clientID clientid.ID, count uint32) erro
 	)
 }
 
-// onSynced runs before the ack of the sync message that completed the count of the client: if the node crashes in
-// the middle, that message is delivered again and the closing is repeated. Finished marks the output as finished for
-// the client, and the state of the client is removed once both outputs are.
 func (mf *MetadataFilter) onSynced(clientID clientid.ID, target syncTarget) {
 	if mf.clients.Finished(clientID) {
 		return

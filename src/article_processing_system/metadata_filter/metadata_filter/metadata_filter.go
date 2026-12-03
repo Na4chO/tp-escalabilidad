@@ -54,7 +54,7 @@ func NewMetadataFilter(cfg *config.Config) (*MetadataFilter, error) {
 		return nil, err
 	}
 
-	resultQueue, err := common.NewPacketQueue[inner.QueryResult]("queryResult", connSettings, common.ResultsBatchSize)
+	resultQueue, err := common.NewClientRoutedQueue[inner.QueryResult](common.ExchangeQueryResults, connSettings, common.ResultsBatchSize)
 	if err != nil {
 		metadataQueue.Close()
 		return nil, err
@@ -186,7 +186,6 @@ func (mf *MetadataFilter) handleMetadataPacket(packet external.Packet[inner.Meta
 		err = mf.handleMetadata(packet)
 	}
 	if err != nil {
-		// Ante cualquier error en el manejo en un paquete, se detiene el proceso y se espera a ser reanimado por el Watchdog. Revisar como solucionar esto con NACK
 		slog.Error("While handling packet, stopping", "client", packet.ClientID, "err", err)
 		os.Exit(1)
 	}
@@ -200,8 +199,6 @@ func (mf *MetadataFilter) handleMetadata(packet external.Packet[inner.Metadata])
 		return nil
 	}
 
-	// The outputs are numbered by the batches of the client processed so far, so they come out the same if the batch
-	// is processed again after a crash
 	seq := mf.clients.NextSeq(clientID)
 	mf.resultQueue.StartBatch(clientID, mf.sender, seq)
 	mf.imageCandidates.StartBatch(clientID, mf.sender, seq)

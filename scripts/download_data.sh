@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Downloads a fraction of the Kaggle dataset into data/, keeping the share of each language.
-# Usage: scripts/download_data.sh [fraction]   (default 0.1, e.g. 0.5 downloads half of the dataset)
-# Files already in data/ are skipped, so a bigger fraction only downloads what is missing.
 set -euo pipefail
 
 DATASET="wikimedia-foundation/wikipedia-structured-contents"
@@ -10,7 +7,6 @@ DATA_DIR="$(cd "$(dirname "$0")/.." && pwd)/data"
 FRACTION="${1:-0.25}"
 PARALLEL_DOWNLOADS=4
 
-# Lists every parquet of the dataset (the API pages by 200) and keeps the first files of each language
 select_files() {
   python3 -I - "$API/list/$DATASET" "$FRACTION" <<'EOF'
 import json, math, sys, urllib.request
@@ -51,7 +47,6 @@ files="$(select_files)"
 echo "Downloading $(echo "$files" | wc -l | tr -d ' ') files ($FRACTION of the dataset) into data/"
 echo "$files" | xargs -P "$PARALLEL_DOWNLOADS" -I {} bash -c 'set -e; download "$1"' _ {}
 
-# The client sends every file in data/, so files outside the selection change the run
 extra="$(comm -13 <(echo "$files" | xargs -n1 basename | sort) <(ls "$DATA_DIR" | grep '\.parquet$' | sort) || true)"
 if [ -n "$extra" ]; then
   echo "Warning: these files in data/ are not part of the selection and will also be sent:"

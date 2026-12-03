@@ -7,14 +7,8 @@ import (
 	"time"
 )
 
-// One byte more than the biggest valid message, so a longer datagram is detected (and ignored)
-// instead of being silently truncated into something that looks valid
 const pongBufferSize = MaxMsgSize + 1
 
-// Check sends PING(seq) to addr and waits up to timeout for a PONG with the same seq,
-// returning the PONG's payload (nil if it had none).
-// The name is resolved on every call: a dead container has no DNS entry, and a revived
-// one may come back with a different IP. Any error (DNS included) is a failed check.
 func Check(addr string, seq uint32, timeout time.Duration) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -41,7 +35,6 @@ func Check(addr string, seq uint32, timeout time.Duration) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("waiting pong: %w", err)
 		}
-		// Late PONGs of a previous PING (other seq) or garbage are ignored
 		msg, err := Decode(buf[:n])
 		if err == nil && msg.Type == Pong && msg.Seq == seq {
 			return msg.Payload, nil

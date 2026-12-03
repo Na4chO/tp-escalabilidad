@@ -8,7 +8,6 @@ COPY verify ./verify
 RUN CGO_ENABLED=0 GOOS=linux go build -o /verify .
 
 FROM busybox:latest
-# CA certificates for the HTTPS requests to Wikimedia
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=builder /verify /verify
 ENTRYPOINT ["/verify"]

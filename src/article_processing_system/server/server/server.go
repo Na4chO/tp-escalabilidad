@@ -98,7 +98,6 @@ func (s *Server) Run() error {
 			return err
 		}
 
-		// The queue of its results exists before reading anything from the client, so none of them is dropped
 		clientID := s.registry.NewID(s.id)
 		results, err := common.NewClientConsumer[inner.QueryResult](common.ExchangeQueryResults, clientID, s.connSettings)
 		if err != nil {

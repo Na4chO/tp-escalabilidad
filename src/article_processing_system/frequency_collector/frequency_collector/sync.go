@@ -43,9 +43,6 @@ func (fc *FrequencyCollector) markProcessed(clientID clientid.ID, count uint32) 
 	)
 }
 
-// onSynced runs before the ack of the sync message that completed the count of the client: if the node crashes in
-// the middle, that message is delivered again and the closing is repeated. Finished marks the output as finished for
-// the client, and the state of the client is removed once both outputs are: the partial top is computed from it.
 func (fc *FrequencyCollector) onSynced(clientID clientid.ID, target syncTarget) {
 	if fc.clients.Finished(clientID) {
 		return
@@ -63,8 +60,6 @@ func (fc *FrequencyCollector) onSynced(clientID clientid.ID, target syncTarget) 
 	}
 }
 
-// flushPartialTop numbers the top by the batches of the client, so if it is sent again after a crash it comes out
-// with the same number and the top aggregator discards it
 func (fc *FrequencyCollector) flushPartialTop(clientID clientid.ID) error {
 	var top []inner.WordCount
 	fc.clients.View(clientID, func(state freqState) { top = fc.topWords(state) })

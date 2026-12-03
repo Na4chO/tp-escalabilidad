@@ -1,33 +1,16 @@
-"""Generates docker-compose.yaml with the given amount of instances of each scalable node.
-
-  python3 scripts/generate_compose.py [--metadata-filter N] [--abstract-preprocessing N]
-      [--frequency-collector N] [--top-aggregator N] [--average-calculator N] [--word-counter N]
-      [--batch-size N] [--output FILE]
-
-The server, rabbitmq, the 2 image fetchers and the 3 watchdogs are fixed.
-The chaos_monkey service is only started with `docker compose --profile chaos`.
-"""
-
 import argparse
 
 IMAGE_FETCHERS = 2
-# Bandwidth limit of each image fetcher for the Wikimedia downloads
 DOWNLOAD_RATE_MBPS = 25
 TOP_SIZE = 20
 MOM = ["MOM_HOST=rabbitmq", "MOM_PORT=5672"]
-# UDP port where every pipeline node answers the watchdogs' PINGs
 HEALTH_PORT = 9000
-# Where every pipeline node mounts its volume and keeps its state
 STATE_DIR = "/state"
-# Batches of a client that a node writes to its WAL before replacing them with a snapshot
 SNAPSHOT_INTERVAL = 100
-# UDP port of the leader election between watchdogs
 ELECTION_PORT = 9001
 WATCHDOGS = 3
-# Watchdogs are named <prefix>_<id>; each one builds the names of the others from these
 WATCHDOG_PREFIX = "watchdog"
 USER_AGENT = "SistemasDistribuidos-Grupo29/1.0 (https://github.com/Na4chO/tp-escalabilidad)"
-# Chaos monkey settings; each one can be overridden with an environment variable of the same name
 CHAOS_DEFAULTS = {
     "CHAOS_MODE": "off",
     "CHAOS_MIN_INTERVAL": "10s",
@@ -54,7 +37,6 @@ def service(name, node, environment, extra=""):
 
 
 def replicas(node, amount, environment):
-    """environment(i) returns the variables of instance i. Every instance keeps its state in its own volume."""
     return [service(f"{node}_{i}", node, [*environment(i), f"HEALTH_PORT={HEALTH_PORT}", f"STATE_DIR={STATE_DIR}",
                                           f"INSTANCES={amount}", f"SNAPSHOT_INTERVAL={SNAPSHOT_INTERVAL}"],
                     extra=f"\n    volumes:\n      - {node}_{i}_state:{STATE_DIR}")
@@ -66,9 +48,6 @@ def container_names(services):
 
 
 def watchdogs(nodes):
-    """WATCHDOGS replicas: the elected leader polls the pipeline nodes and the other watchdogs over UDP and
-    revives them with `docker start` through the host socket; the followers only poll the leader.
-    They depend on every node so that `docker compose stop` stops them first and they don't revive them."""
     return [watchdog(i, nodes) for i in range(WATCHDOGS)]
 
 
@@ -98,7 +77,6 @@ def watchdog(i, nodes):
 
 
 def chaos_monkey(targets):
-    """Kills targets with `docker kill`"""
     lines = [
         "  chaos_monkey:",
         "    build:",
@@ -118,14 +96,12 @@ def chaos_monkey(targets):
     return "\n".join(lines) + "\n"
 
 def generate(args):
-    # Every node gets the broker and the max items per message
     node = [*MOM, f"BATCH_SIZE={args.batch_size}"]
     server = [
         service("server", "server",
                 ["SERVER_HOST=0.0.0.0", "SERVER_PORT=5678", *node, "SERVER_ID=1",
                  f"METADATA_FILTER_COUNT={args.metadata_filter}",
                  f"ABSTRACT_PREPROCESSING_COUNT={args.abstract_preprocessing}",
-                 # Overridable when running, e.g. CLIENT_TIMEOUT=30s make system
                  "CLIENT_TIMEOUT=${CLIENT_TIMEOUT:-10m}",
                  "TIMEOUT_CHECK_INTERVAL=${TIMEOUT_CHECK_INTERVAL:-30s}",
                  "CLIENT_WRITE_TIMEOUT=30s"],
@@ -188,7 +164,7 @@ if __name__ == "__main__":
     parser.add_argument("--output", default="docker-compose.yaml")
     args = parser.parse_args()
 
-    compose = generate(args)  # before opening the file, so an error doesn't leave it empty
+    compose = generate(args)
     with open(args.output, "w") as file:
         file.write(compose)
     print(f"{args.output}: batch_size={args.batch_size} metadata_filter={args.metadata_filter} abstract_preprocessing={args.abstract_preprocessing} "

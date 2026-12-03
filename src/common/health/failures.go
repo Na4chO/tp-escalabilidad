@@ -8,7 +8,6 @@ import (
 
 type Failures map[string]int
 
-// | count (1B) | count × ( nameLen (1B) | name | failures (1B) ) |
 func EncodeFailures(failures Failures) []byte {
 	names := make([]string, 0, len(failures))
 	for name, count := range failures {

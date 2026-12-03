@@ -232,7 +232,6 @@ func (p *AbstractPreprocessing) handlePacket(packet external.Packet[inner.Abstra
 		err = p.handleAbstracts(packet)
 	}
 	if err != nil {
-		// Revisar que hacer en este caso, si se puede recuperar o no. Por ahora, se detiene el proceso y se sale.
 		slog.Error("While handling packet, stopping", "client", packet.ClientID, "err", err)
 		os.Exit(1)
 	}

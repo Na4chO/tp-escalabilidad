@@ -21,17 +21,14 @@ const (
 )
 
 type finishedOutputs struct {
-	dir     string
-	outputs []string
-	// owned tells whether the clients of the node can come to this instance. The ones that cannot are never marked
-	// here, so the seq of the finished clients skips them. nil means every client can.
+	dir      string
+	outputs  []string
 	owned    func(clientid.ID) bool
 	partial  map[clientid.ID]map[string]bool
 	closed   map[string]*closedSeqs
 	logLines int
 }
 
-// closedSeqs are the finished clients of one server: every seq up to upTo, and the ones in after
 type closedSeqs struct {
 	upTo  uint32
 	after map[uint32]bool
@@ -47,8 +44,6 @@ func newFinishedOutputs(dir string, outputs []string, owned func(clientid.ID) bo
 	}
 }
 
-// load reads the snapshot and then the log on top of it. A last line of the log without its newline was cut by a
-// crash before its fsync, so it is removed: the output did not finish the client and it will mark it again.
 func (f *finishedOutputs) load() error {
 	if err := f.loadSnapshot(); err != nil {
 		return fmt.Errorf("finished snapshot: %w", err)
@@ -87,12 +82,10 @@ func (f *finishedOutputs) has(clientID clientid.ID, output string) bool {
 	return f.isClosed(clientID) || f.partial[clientID][output]
 }
 
-// all tells whether every output of the node finished the client
 func (f *finishedOutputs) all(clientID clientid.ID) bool {
 	return len(f.outputs) == 0 || f.isClosed(clientID)
 }
 
-// mark persists that the outputs finished the client. The ones already marked are skipped.
 func (f *finishedOutputs) mark(clientID clientid.ID, outputs ...string) error {
 	var lines []byte
 	var marked []string
@@ -120,8 +113,6 @@ func (f *finishedOutputs) mark(clientID clientid.ID, outputs ...string) error {
 	return f.compact()
 }
 
-// set records that the output finished the client. Once all the outputs did, the client joins the finished ones of
-// its server. Outputs that the node does not have are ignored: older logs mark terminated clients with one.
 func (f *finishedOutputs) set(clientID clientid.ID, output string) {
 	if f.isClosed(clientID) || !slices.Contains(f.outputs, output) {
 		return
@@ -152,8 +143,6 @@ func (f *finishedOutputs) close(clientID clientid.ID) {
 	f.advance(clientID.Server, seqs)
 }
 
-// advance moves upTo over the next seqs that are finished. The ones of clients that cannot come to this instance are
-// skipped only while there is a finished one after them, so it stops at the first seq that can still come.
 func (f *finishedOutputs) advance(server string, seqs *closedSeqs) {
 	for len(seqs.after) > 0 && seqs.upTo < ^uint32(0) {
 		next := seqs.upTo + 1
@@ -168,8 +157,6 @@ func (f *finishedOutputs) advance(server string, seqs *closedSeqs) {
 	}
 }
 
-// compact replaces the log by a snapshot of what it holds. If the node crashes after writing the snapshot and before
-// emptying the log, the log is read again on top of it, which changes nothing.
 func (f *finishedOutputs) compact() error {
 	if err := writeFile(f.snapshotPath()+".tmp", f.encodeSnapshot()); err != nil {
 		return err
@@ -184,8 +171,6 @@ func (f *finishedOutputs) compact() error {
 	return nil
 }
 
-// encodeSnapshot writes a "closed <server> <upTo> <seq>..." line for the finished clients of each server and a
-// "partial <client> <output>" line for each output that finished a client that is not finished yet
 func (f *finishedOutputs) encodeSnapshot() []byte {
 	var data []byte
 	for server, seqs := range f.closed {
