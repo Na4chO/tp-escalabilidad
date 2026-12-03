@@ -24,6 +24,7 @@ func run() int {
 		"min_interval", cfg.MinInterval,
 		"max_interval", cfg.MaxInterval,
 		"delay", cfg.Delay,
+		"massive_interval", cfg.MassiveInterval,
 		"seed", cfg.Seed)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

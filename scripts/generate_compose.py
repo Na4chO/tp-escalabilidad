@@ -16,6 +16,7 @@ CHAOS_DEFAULTS = {
     "CHAOS_MIN_INTERVAL": "10s",
     "CHAOS_MAX_INTERVAL": "15s",
     "CHAOS_DELAY": "20s",
+    "CHAOS_MASSIVE_INTERVAL": "1m",
     "CHAOS_EXCLUDE": "",
     "CHAOS_SEED": "",
 }

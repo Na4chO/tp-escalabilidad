@@ -30,9 +30,11 @@ AVERAGE_CALCULATOR ?= 3
 WORD_COUNTER ?= 3
 
 CHAOS ?= off
+# 1: the clients split the files of data/ among them instead of each one sending all of it
+SPLIT ?= 0
 COMPOSE_CHAOS = docker compose --profile chaos
 start_chaos = CHAOS_MODE=$(1) $(COMPOSE_CHAOS) up --build --detach --no-deps chaos_monkey
-CHAOS_SUMMARY = $(COMPOSE_CHAOS) logs --no-log-prefix chaos_monkey | grep -E "Chaos monkey started|Killed|Survivor|Massive crash done|While killing"
+CHAOS_SUMMARY = $(COMPOSE_CHAOS) logs --no-log-prefix chaos_monkey | grep -E "Chaos monkey started|Killed|Survivor|Massive crash done|All targets are alive again|While killing"
 
 compose:
 	python3 scripts/generate_compose.py --batch-size $(BATCH_SIZE) --metadata-filter $(METADATA_FILTER) \
@@ -54,9 +56,10 @@ system:
 	docker compose logs --follow server
 .PHONY: system
 
+VERIFY_DATA = $(if $(filter 1,$(SPLIT)),data_split,data)
 VERIFY_CMD = docker build --quiet --tag tp-verify scripts/verify && \
-	docker run --rm -v "$(CURDIR)/data:/data:ro" -v "$(CURDIR)/output:/output" \
-		tp-verify -clients $(N)
+	docker run --rm -v "$(CURDIR)/$(VERIFY_DATA):/data:ro" -v "$(CURDIR)/output:/output" \
+		tp-verify -clients $(N) $(if $(filter 1,$(SPLIT)),-split)
 
 verify:
 	mkdir -p output
@@ -64,7 +67,7 @@ verify:
 .PHONY: verify
 
 clients:
-	scripts/run_clients.sh $(N)
+	SPLIT=$(SPLIT) scripts/run_clients.sh $(N)
 .PHONY: clients
 
 client:
@@ -93,7 +96,7 @@ test:
 		exit 1; \
 	fi; \
 	docker compose logs --follow server & server_logs=$$!; \
-	WAIT=1 scripts/run_clients.sh $(N); clients=$$?; \
+	WAIT=1 SPLIT=$(SPLIT) scripts/run_clients.sh $(N); clients=$$?; \
 	kill $$server_logs; \
 	if [ "$(CHAOS)" != "off" ]; then \
 		$(COMPOSE_CHAOS) stop -t 5 chaos_monkey; \

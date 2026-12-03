@@ -22,4 +22,5 @@ go.work.sum
 .idea/
 
 /data/
+/data_split/
 /output/

@@ -7,6 +7,9 @@ N="${1:?usage: scripts/run_clients.sh <clients>}"
 WAIT="${WAIT:-0}"
 KEEP="${KEEP:-0}"
 INPUT_DIR="${INPUT_DIR:-data}"
+SPLIT="${SPLIT:-0}"
+# Outside data/: the clients and the verify read their directory recursively
+SPLIT_DIR="data_split"
 
 if [ "$(docker inspect -f '{{.State.Running}}' server 2>/dev/null)" != "true" ]; then
   echo "server is not running; start it with: make system"
@@ -16,6 +19,21 @@ fi
 if ! ls "$INPUT_DIR"/*.parquet >/dev/null 2>&1; then
   echo "no .parquet files in $INPUT_DIR"
   exit 1
+fi
+
+if [ "$SPLIT" = "1" ]; then
+  rm -rf "$SPLIT_DIR"
+  for (( i = 0; i < N; i++ )); do
+    mkdir -p "$SPLIT_DIR/client_$i"
+  done
+  f=0
+  for file in "$INPUT_DIR"/*.parquet; do
+    ln "$file" "$SPLIT_DIR/client_$(( f % N ))/"
+    f=$(( f + 1 ))
+  done
+  for (( i = 0; i < N; i++ )); do
+    echo "$SPLIT_DIR/client_$i: $(ls "$SPLIT_DIR/client_$i" | wc -l | tr -d ' ') files"
+  done
 fi
 
 docker compose -f docker-compose.yaml -f docker-compose.clients.yaml build client_run
@@ -29,9 +47,14 @@ for (( i = 0; i < N; i++ )); do
     flags+=(--rm)
   fi
 
+  input="$PWD/$INPUT_DIR"
+  if [ "$SPLIT" = "1" ]; then
+    input="$PWD/$SPLIT_DIR/client_$i"
+  fi
+
   docker compose -f docker-compose.yaml -f docker-compose.clients.yaml run "${flags[@]}" \
     --name "client_run_$i" \
-    -v "$PWD/$INPUT_DIR:/data:ro" \
+    -v "$input:/data:ro" \
     -v "$PWD/output/client_run_$i:/output" \
     client_run
 done

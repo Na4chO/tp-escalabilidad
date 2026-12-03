@@ -19,21 +19,23 @@ const (
 )
 
 const (
-	defaultMinInterval = 10 * time.Second
-	defaultMaxInterval = 15 * time.Second
-	defaultDelay       = 20 * time.Second
-	defaultPingTimeout = time.Second
+	defaultMinInterval     = 10 * time.Second
+	defaultMaxInterval     = 15 * time.Second
+	defaultDelay           = 20 * time.Second
+	defaultMassiveInterval = time.Minute
+	defaultPingTimeout     = time.Second
 )
 
 type Config struct {
-	Mode        Mode
-	Targets     []string
-	MinInterval time.Duration
-	MaxInterval time.Duration
-	Delay       time.Duration
-	Seed        uint64
-	HealthPort  int
-	PingTimeout time.Duration
+	Mode            Mode
+	Targets         []string
+	MinInterval     time.Duration
+	MaxInterval     time.Duration
+	Delay           time.Duration
+	MassiveInterval time.Duration
+	Seed            uint64
+	HealthPort      int
+	PingTimeout     time.Duration
 }
 
 func NewConfig() (*Config, error) {
@@ -73,6 +75,9 @@ func NewConfig() (*Config, error) {
 		return nil, fmt.Errorf("CHAOS_MAX_INTERVAL (%s) can't be lower than CHAOS_MIN_INTERVAL (%s)", cfg.MaxInterval, cfg.MinInterval)
 	}
 	if cfg.Delay, err = durationFromEnv("CHAOS_DELAY", defaultDelay); err != nil {
+		return nil, err
+	}
+	if cfg.MassiveInterval, err = durationFromEnv("CHAOS_MASSIVE_INTERVAL", defaultMassiveInterval); err != nil {
 		return nil, err
 	}
 	if cfg.PingTimeout, err = durationFromEnv("PING_TIMEOUT", defaultPingTimeout); err != nil {

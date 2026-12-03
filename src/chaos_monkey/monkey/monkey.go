@@ -12,6 +12,7 @@ import (
 )
 
 const watchdogGroup = "watchdog"
+const aliveCheckInterval = 2 * time.Second
 
 type Monkey struct {
 	cfg    *config.Config
@@ -52,8 +53,7 @@ func (m *Monkey) Run(ctx context.Context) {
 	case config.ModeInterval:
 		m.runInterval(ctx)
 	case config.ModeMassive:
-		m.runMassiveCrash()
-		<-ctx.Done()
+		m.runMassive(ctx)
 	}
 }
 
@@ -91,6 +91,36 @@ func (m *Monkey) killOne() {
 		return
 	}
 	slog.Warn("No group has members that can be killed, nothing was killed")
+}
+
+func (m *Monkey) runMassive(ctx context.Context) {
+	for {
+		m.runMassiveCrash()
+		if !m.waitAllAlive(ctx) {
+			return
+		}
+		slog.Info("Waiting before the next massive crash", "interval", m.cfg.MassiveInterval)
+		if !sleep(ctx, m.cfg.MassiveInterval) {
+			return
+		}
+	}
+}
+
+func (m *Monkey) waitAllAlive(ctx context.Context) bool {
+	start := time.Now()
+	for {
+		dead := 0
+		for _, g := range m.groups {
+			dead += len(g.members) - len(aliveMembers(g, m.cfg.HealthPort, m.cfg.PingTimeout))
+		}
+		if dead == 0 {
+			slog.Info("All targets are alive again", "after", time.Since(start).Round(time.Second))
+			return true
+		}
+		if !sleep(ctx, aliveCheckInterval) {
+			return false
+		}
+	}
 }
 
 func (m *Monkey) runMassiveCrash() {
