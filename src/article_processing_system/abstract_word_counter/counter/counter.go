@@ -180,7 +180,7 @@ func (c *Counter) closeIfReady(clientID clientid.ID) {
 	c.closing.Lock()
 	defer c.closing.Unlock()
 
-	if c.clients.Finished(clientID) {
+	if c.clients.Finished(clientID) || c.synchronizer.Finishing(clientID) {
 		return
 	}
 	if !c.clients.State(clientID).hasAverage || !c.synchronizer.Consumed(clientID) {

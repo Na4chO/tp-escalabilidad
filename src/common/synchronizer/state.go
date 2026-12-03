@@ -11,6 +11,7 @@ type clientSync struct {
 	peerCounts  map[string]uint32
 	peerSent    map[string]uint32
 	synced      bool
+	finishing   bool
 }
 
 func newClientSync() *clientSync {

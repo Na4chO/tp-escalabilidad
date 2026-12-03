@@ -154,6 +154,14 @@ func (s *Synchronizer) Consumed(clientID clientid.ID) bool {
 	return client != nil && client.closing && client.consumed()
 }
 
+func (s *Synchronizer) Finishing(clientID clientid.ID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	client := s.clients[clientID]
+	return client != nil && client.finishing
+}
+
 func (s *Synchronizer) Finished(clientID clientid.ID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -165,6 +173,7 @@ func (s *Synchronizer) Finished(clientID clientid.ID) error {
 	if err := s.send(clientID, client, inner.PeerCount{Instance: s.instanceID, Count: client.sent, Finished: true}); err != nil {
 		return err
 	}
+	client.finishing = true
 
 	if !client.coordinator {
 		return s.cleanup(clientID)
