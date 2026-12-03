@@ -19,7 +19,7 @@ Sistema distribuido que procesa artículos de Wikipedia en inglés y francés y 
 - **Watchdogs:** tres réplicas que eligen un líder. El líder chequea por UDP a los nodos del pipeline y a los otros watchdogs, y vuelve a levantar con `docker start` a los que dejan de responder.
 - **Chaos monkey:** mata contenedores del pipeline y watchdogs para probar la tolerancia a fallas.
 
-El detalle de la arquitectura está en `Informe_Grupo29.pdf`.
+El detalle de la arquitectura está en `INFORME.pdf`.
 
 ## Requisitos
 
