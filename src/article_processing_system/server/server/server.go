@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -23,7 +24,6 @@ import (
 type Server struct {
 	id            string
 	clientTimeout time.Duration
-	checkInterval time.Duration
 	writeTimeout  time.Duration
 	connSettings  middleware.ConnSettings
 	registry      *clientregistry.ClientRegistry
@@ -58,7 +58,6 @@ func NewServer(cfg config.Config) (*Server, error) {
 	sv := &Server{
 		id:            cfg.ServerID,
 		clientTimeout: cfg.ClientTimeout,
-		checkInterval: cfg.TimeoutCheckInterval,
 		writeTimeout:  cfg.ClientWriteTimeout,
 		connSettings:  connSettings,
 		registry:      clientregistry.NewClientRegistry(),
@@ -75,7 +74,6 @@ func NewServer(cfg config.Config) (*Server, error) {
 		"mom_port", cfg.MomPort,
 		"batch_size", cfg.BatchSize,
 		"client_timeout", cfg.ClientTimeout,
-		"timeout_check_interval", cfg.TimeoutCheckInterval,
 		"client_write_timeout", cfg.ClientWriteTimeout)
 	return sv, nil
 }
@@ -84,8 +82,6 @@ func (s *Server) Run() error {
 	defer s.listener.Close()
 
 	go s.handleSignals()
-	stopTimeouts := make(chan struct{})
-	go s.terminateInactiveClients(stopTimeouts)
 
 	slog.Info("Accepting connections", "address", s.listener.Addr().String())
 
@@ -111,7 +107,6 @@ func (s *Server) Run() error {
 		go s.handleClientRequest(clientID, conn)
 	}
 
-	close(stopTimeouts)
 	var clients []clientregistry.ClientState
 	s.registry.WithLock(func(registered map[clientid.ID]clientregistry.ClientState) {
 		for _, client := range registered {
@@ -140,21 +135,27 @@ func (s *Server) handleSignals() {
 func (s *Server) handleClientRequest(clientID clientid.ID, conn net.Conn) {
 loop:
 	for {
+		if err := conn.SetReadDeadline(time.Now().Add(s.clientTimeout)); err != nil {
+			s.disconnectClient(clientID, err)
+			return
+		}
 		msgType, err := external.ReadMsgType(conn)
 		if err != nil {
 			s.disconnectClient(clientID, err)
 			return
 		}
-		s.registry.RefreshTimer(clientID)
 
 		switch msgType {
 		case external.Article:
+			if err := conn.SetReadDeadline(time.Now().Add(s.clientTimeout)); err != nil {
+				s.disconnectClient(clientID, err)
+				return
+			}
 			articles, err := external.ReadArticles[articleHandler.Article](conn)
 			if err != nil {
 				s.disconnectClient(clientID, err)
 				return
 			}
-			s.registry.RefreshTimer(clientID)
 
 			for _, a := range articles {
 				if err := s.handler.HandleArticle(clientID, a); err != nil {
@@ -168,7 +169,6 @@ loop:
 				s.disconnectClient(clientID, err)
 				return
 			}
-			s.registry.MarkEOF(clientID)
 			slog.Info("Client finished sending articles", "client", clientID)
 			break loop
 
@@ -181,23 +181,12 @@ loop:
 
 func (s *Server) disconnectClient(clientID clientid.ID, err error) {
 	slog.Debug("Client connection failed", "client", clientID, "err", err)
-	s.terminateClient(clientID, "disconnected")
-	s.handler.Discard(clientID)
-}
-
-func (s *Server) terminateInactiveClients(stop <-chan struct{}) {
-	ticker := time.NewTicker(s.checkInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-stop:
-			return
-		case <-ticker.C:
-			for _, clientID := range s.registry.Inactive(s.clientTimeout) {
-				s.terminateClient(clientID, "inactivity")
-			}
-		}
+	reason := "disconnected"
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		reason = "inactivity"
 	}
+	s.terminateClient(clientID, reason)
+	s.handler.Discard(clientID)
 }
 
 func (s *Server) terminateClient(clientID clientid.ID, reason string) {

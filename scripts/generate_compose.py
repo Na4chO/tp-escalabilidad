@@ -102,8 +102,7 @@ def generate(args):
                 ["SERVER_HOST=0.0.0.0", "SERVER_PORT=5678", *node, "SERVER_ID=1",
                  f"METADATA_FILTER_COUNT={args.metadata_filter}",
                  f"ABSTRACT_PREPROCESSING_COUNT={args.abstract_preprocessing}",
-                 "CLIENT_TIMEOUT=${CLIENT_TIMEOUT:-10m}",
-                 "TIMEOUT_CHECK_INTERVAL=${TIMEOUT_CHECK_INTERVAL:-30s}",
+                 "CLIENT_TIMEOUT=10m",
                  "CLIENT_WRITE_TIMEOUT=30s"],
                 extra='\n    ports:\n      - "5678:5678"'
                       '\n    healthcheck:'

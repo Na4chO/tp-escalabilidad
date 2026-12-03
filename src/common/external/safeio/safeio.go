@@ -1,12 +1,14 @@
 package safeio
 
-import "io"
+import (
+	"fmt"
+	"io"
+)
 
 func ReadAll(reader io.Reader, size uint32) ([]byte, error) {
 	buf := make([]byte, size)
-	nread, err := io.ReadFull(reader, buf)
-	if err != nil || uint32(nread) < size {
-		return nil, io.ErrUnexpectedEOF
+	if _, err := io.ReadFull(reader, buf); err != nil {
+		return nil, fmt.Errorf("%w: %w", io.ErrUnexpectedEOF, err)
 	}
 	return buf, nil
 }
